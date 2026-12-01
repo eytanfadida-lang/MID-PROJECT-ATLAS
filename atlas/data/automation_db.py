@@ -318,6 +318,7 @@ class AutomationDB:
         self._seed_strength_room_master_upgrade_manual_campaign(conn)
         self._seed_attendance_milestone_automation(conn)
         self._seed_branch_group_automation(conn)
+        self._seed_expired_members_winback_1dec_campaign(conn)
         self._migrate_upgrade360_automations_to_templates(conn)
         return conn
 
@@ -481,6 +482,48 @@ class AutomationDB:
             "action_config) VALUES (?, 1, 0, 'send_whatsapp_message', ?)",
             (automation_id, json.dumps(_ARBOX_PURCHASE_ACTION_CONFIG, ensure_ascii=False)),
         )
+        conn.commit()
+
+    # קמפיין חד-פעמי (2026-12-01) ל-21 מנויות שהמנוי שלהן הסתיים - תבנית "member_expired1" (MARKETING,
+    # מאושרת). הריפו ציבורי, אז הנמענות נטענות מקובץ מקומי שלא בגיט (.winback_*.json); בלי הקובץ - לא נזרע.
+    # נוצר פעיל (המשתמש ביקש לשלוח מיד), ויוצא בהרצה הקרובה של /tasks/automations-run
+    @staticmethod
+    def _seed_expired_members_winback_1dec_campaign(conn):
+        import datetime
+
+        name = "חזרה למנויות שפג תוקפן - 1.12.26"
+        if conn.execute("SELECT 1 FROM automations WHERE name = ?", (name,)).fetchone():
+            return
+        try:
+            recipients = json.loads(secret(".winback_expired_1dec_recipients.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+
+        action_config = {
+            "mode": "template",
+            "template_name": "member_expired1",
+            "template_language": "he",
+            "param_templates": ["{first_name}"],
+        }
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        trigger_config = {"schedule_type": "once", "run_at": "2026-12-01T13:00"}
+        cursor = conn.execute(
+            "INSERT INTO automations (tenant_id, name, trigger_type, trigger_config, enabled, "
+            "created_at, updated_at) VALUES (1, ?, 'scheduled', ?, 1, ?, ?)",
+            (name, json.dumps(trigger_config, ensure_ascii=False), now, now),
+        )
+        automation_id = cursor.lastrowid
+        conn.execute(
+            "INSERT INTO automation_steps (automation_id, step_order, delay_minutes, action_type, "
+            "action_config) VALUES (?, 1, 0, 'send_whatsapp_message', ?)",
+            (automation_id, json.dumps(action_config, ensure_ascii=False)),
+        )
+        for phone, full_name in recipients:
+            conn.execute(
+                "INSERT INTO automation_recipients (automation_id, phone, full_name, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (automation_id, phone, full_name, now),
+            )
         conn.commit()
 
     # זורעת פעם אחת (כבויה) את אוטומציית "הצטרפות לקבוצת הסניף": על כל רכישה ב-Arbox (webhook purchase),
