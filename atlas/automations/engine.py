@@ -31,7 +31,8 @@ def fire_trigger(repos, trigger_type, context, phone, lead_id=None, tenant_id=1)
 # באוטומציה מתוזמנת - ראו process_scheduled_automations) - כשלא מסופק, מחושב מ-delay_minutes
 # של ה-step כרגיל (ברירת המחדל, בשימוש ע"י fire_trigger)
 def _fire_automation_steps(repos, automation_id, context, phone, lead_id=None, tenant_id=1,
-                            run_after=None):
+                            run_after=None, process_now=True):
+    created = []
     for step in repos.automations.get_steps(automation_id):
         step_run_after = run_after or (
             datetime.datetime.now() + datetime.timedelta(minutes=step["delay_minutes"])
@@ -45,11 +46,15 @@ def _fire_automation_steps(repos, automation_id, context, phone, lead_id=None, t
             run_after=step_run_after,
             target_lead_id=lead_id,
         )
+        created.append(due_action)
+        if not process_now:
+            continue
         # אם הגיע הזמן כבר עכשיו (המקרה הרגיל: run_after=now+0) - מבוצע מייד, סינכרונית, באותה
         # בקשה, בלי לחכות ל-poller. אם run_after בעתיד (השהייה, או שלב "שליחה" מאוחר יותר
         # מ"הורדה") - נשאר 'pending' בטבלה ל-/tasks/automations-run (process_due_actions)
         if datetime.datetime.fromisoformat(due_action["run_after"]) <= datetime.datetime.now():
             process_due_action(repos, due_action)
+    return created
 
 
 # בודקת אם הלקוחה בחלון 24 השעות (כתבה לבוט לאחרונה מספיק) - ראו WHATSAPP_FREE_FORM_WINDOW_HOURS.
@@ -867,7 +872,11 @@ def process_scheduled_automations(repos, tenant_id=1):
         if not repos.automations.claim_scheduled_run(automation["id"], last_run_at, now.isoformat(timespec="seconds")):
             continue
 
+        # קודם יוצרים due_action לכל הנמענות ורק אחר כך שולחים: אם הבקשה נקטעת באמצע השליחה (Reload/timeout -
+        # קרה ב-1.12: יצאו 2 מתוך 21 והשאר אבדו, כי last_run_at כבר סומן), מה שלא נשלח נשאר 'pending'
+        # ונשלח בהרצה הבאה של process_due_actions
         send_after = send_instant.isoformat(timespec="seconds")
+        created = []
         for recipient in recipients:
             if recipient["phone"] in blacklisted_phones:
                 continue
@@ -876,11 +885,14 @@ def process_scheduled_automations(repos, tenant_id=1):
             # כי ב-get_recipients הוא רק המזהה הפנימי של שורת automation_recipients - לא מידע
             # רלוונטי להודעה
             context = {key: value for key, value in recipient.items() if key not in ("phone", "id")}
-            _fire_automation_steps(
+            created.extend(_fire_automation_steps(
                 repos, automation["id"], context, recipient["phone"], tenant_id=tenant_id,
-                run_after=send_after,
-            )
+                run_after=send_after, process_now=False,
+            ))
 
         repos.automations.update_last_run(automation["id"], now.isoformat(timespec="seconds"))
         fired += 1
+        for due_action in created:
+            if datetime.datetime.fromisoformat(due_action["run_after"]) <= datetime.datetime.now():
+                process_due_action(repos, repos.automations.get_due_action(due_action["id"]))
     return fired

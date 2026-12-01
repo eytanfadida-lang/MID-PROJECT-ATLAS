@@ -319,6 +319,7 @@ class AutomationDB:
         self._seed_attendance_milestone_automation(conn)
         self._seed_branch_group_automation(conn)
         self._seed_expired_members_winback_1dec_campaign(conn)
+        self._resume_expired_members_winback_1dec_campaign(conn)
         self._migrate_upgrade360_automations_to_templates(conn)
         return conn
 
@@ -523,6 +524,44 @@ class AutomationDB:
                 "INSERT INTO automation_recipients (automation_id, phone, full_name, created_at) "
                 "VALUES (?, ?, ?, ?)",
                 (automation_id, phone, full_name, now),
+            )
+        conn.commit()
+
+    # השלמה חד-פעמית: הריצה של הקמפיין למעלה נקטעה ע"י Reload באמצע (1.12, יצאו 2 מתוך 21) ו-last_run_at
+    # כבר סומן, אז השאר לא היו נשלחים לעולם. יוצרת due_action 'pending' רק לנמענות שאין להן עדיין due_action
+    # באוטומציה הזו (מי שכבר קיבלה לא תקבל שוב) - process_due_actions שולח אותן בהרצה הבאה
+    @staticmethod
+    def _resume_expired_members_winback_1dec_campaign(conn):
+        import datetime
+
+        row = conn.execute(
+            "SELECT id, last_run_at FROM automations WHERE name = ?", ("חזרה למנויות שפג תוקפן - 1.12.26",)
+        ).fetchone()
+        if not row or not row[1] or not row[1].startswith("2026-12-01"):
+            return
+        automation_id = row[0]
+        step = conn.execute(
+            "SELECT id FROM automation_steps WHERE automation_id = ? ORDER BY step_order LIMIT 1", (automation_id,)
+        ).fetchone()
+        if not step:
+            return
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")  # שני תהליכים שעולים יחד לא ייצרו כפילות
+        blacklisted = {r[0] for r in conn.execute("SELECT phone FROM global_blacklist").fetchall()}
+        already = {r[0] for r in conn.execute(
+            "SELECT target_phone FROM due_actions WHERE automation_id = ?", (automation_id,)
+        ).fetchall()}
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        for phone, full_name in conn.execute(
+            "SELECT phone, full_name FROM automation_recipients WHERE automation_id = ? ORDER BY id", (automation_id,)
+        ).fetchall():
+            if phone in already or phone in blacklisted:
+                continue
+            context = {"full_name": full_name, "first_name": full_name.split(maxsplit=1)[0] if full_name else ""}
+            conn.execute(
+                "INSERT INTO due_actions (tenant_id, automation_id, step_id, target_phone, target_lead_id, context, "
+                "run_after, status, attempts, created_at) VALUES (1, ?, ?, ?, NULL, ?, ?, 'pending', 0, ?)",
+                (automation_id, step[0], phone, json.dumps(context, ensure_ascii=False), now, now),
             )
         conn.commit()
 
