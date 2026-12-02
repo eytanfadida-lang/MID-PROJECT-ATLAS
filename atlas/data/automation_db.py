@@ -320,6 +320,16 @@ class AutomationDB:
         self._seed_branch_group_automation(conn)
         self._seed_expired_members_winback_1dec_campaign(conn)
         self._resume_expired_members_winback_1dec_campaign(conn)
+        # 2.12.26: שתי רשימות ידניות של אימוני ניסיון (קבצי CSV מהמשתמש). מי שמופיעה בשתיהן נשארה רק ב"הגיעו".
+        # נבדק מול Arbox באותו יום: לאף אחת משתי הרשימות אין מנוי פעיל
+        self._seed_template_list_campaign(
+            conn, "אימון ניסיון - לא הגיעו - 2.12.26", ".winback_trial_noshow_2dec_recipients.json",
+            "trial_no_show_invite", "2026-12-02T18:00",
+        )
+        self._seed_template_list_campaign(
+            conn, "אימון ניסיון - הגיעו ולא נרשמו - 2.12.26", ".winback_trial_came_2dec_recipients.json",
+            "trial_no_show_winback", "2026-12-02T18:00",
+        )
         self._migrate_upgrade360_automations_to_templates(conn)
         return conn
 
@@ -525,6 +535,45 @@ class AutomationDB:
                 "VALUES (?, ?, ?, ?)",
                 (automation_id, phone, full_name, now),
             )
+        conn.commit()
+
+    # קמפיין חד-פעמי לרשימה ידנית: תבנית מאושרת עם {first_name} בלבד, נשלח ב-run_at (שעון ישראל).
+    # הריפו ציבורי, אז הנמענות נטענות מקובץ מקומי שלא בגיט ([[phone, name], ...]); בלי הקובץ - לא נזרע.
+    # בדיקת קיום לפי שם, אז אחרי שנזרע (וגם אם נמחק מהממשק) לא נוצר שוב
+    @staticmethod
+    def _seed_template_list_campaign(conn, name, recipients_file, template_name, run_at):
+        import datetime
+
+        if conn.execute("SELECT 1 FROM automations WHERE name = ?", (name,)).fetchone():
+            return
+        try:
+            recipients = json.loads(secret(recipients_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+
+        action_config = {
+            "mode": "template",
+            "template_name": template_name,
+            "template_language": "he",
+            "param_templates": ["{first_name}"],
+        }
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        trigger_config = {"schedule_type": "once", "run_at": run_at}
+        cursor = conn.execute(
+            "INSERT INTO automations (tenant_id, name, trigger_type, trigger_config, enabled, "
+            "created_at, updated_at) VALUES (1, ?, 'scheduled', ?, 1, ?, ?)",
+            (name, json.dumps(trigger_config, ensure_ascii=False), now, now),
+        )
+        automation_id = cursor.lastrowid
+        conn.execute(
+            "INSERT INTO automation_steps (automation_id, step_order, delay_minutes, action_type, "
+            "action_config) VALUES (?, 1, 0, 'send_whatsapp_message', ?)",
+            (automation_id, json.dumps(action_config, ensure_ascii=False)),
+        )
+        conn.executemany(
+            "INSERT INTO automation_recipients (automation_id, phone, full_name, created_at) VALUES (?, ?, ?, ?)",
+            [(automation_id, phone, full_name, now) for phone, full_name in recipients],
+        )
         conn.commit()
 
     # השלמה חד-פעמית: הריצה של הקמפיין למעלה נקטעה ע"י Reload באמצע (1.12, יצאו 2 מתוך 21) ו-last_run_at
