@@ -114,6 +114,22 @@ def _reschedule_roller_if_needed(api_key, phone, new_schedule_id):
     return None
 
 
+# מתוך שורות דוח שיעורי הניסיון (Arbox) - שיעור ניסיון של אותו טלפון באותו תאריך שמתחיל פחות מ-45 דק'
+# לפני/אחרי start ("HH:MM"). מחזירה את השורה הראשונה שחופפת, או None
+def _overlapping_trial(rows, phone, date, start):
+    def minutes(hhmm):
+        hours, mins = hhmm[:5].split(":")
+        return int(hours) * 60 + int(mins)
+
+    for row in rows:
+        if row.get("date") != date or normalize_phone(row.get("phone")) != phone:
+            continue
+        row_start = row.get("start_time") or ""
+        if len(row_start) >= 5 and abs(minutes(row_start) - minutes(start)) < 45:
+            return row
+    return None
+
+
 def _load_history(phone):
     return _load_all_conversations().get(phone, [])
 
@@ -493,6 +509,20 @@ def _build_tool_executors(repos, caller_phone, last_user_text):
         last_name = name_parts[1] if len(name_parts) > 1 else ""
         return arbox_client.create_arbox_lead(api_key, first_name, last_name, phone, location_id)
 
+    # 2/12/2026: לקוחה כתבה "אירובי וכוח" ואז "סליחה, כוח" והבוט רשם אותה ל-3 שיעורים שונים באותה שעה.
+    # לפני רישום לניסיון בודקים בדוח שיעורי הניסיון של Arbox לאותו יום אם כבר יש לה שיעור שחופף בזמן
+    # (פער של פחות מ-45 דק' בין שעות ההתחלה). אם הבדיקה עצמה נכשלת - לא חוסמים את הרישום
+    def _find_trial_clash(api_key, phone, schedule):
+        date, start = schedule.get("date"), (schedule.get("start_time") or "")[:5]
+        if not date or len(start) != 5:
+            return None
+        try:
+            rows = arbox_client.fetch_arbox_trial_classes(api_key, date, date)
+        except Exception as exc:
+            print(f"[customer_assistant] trial clash check failed: {exc}", flush=True)
+            return None
+        return _overlapping_trial(rows, normalize_phone(phone), date, start)
+
     def book_trial_class(full_name, schedule_id, friend_phone=None):
         # רישום מישהי אחרת (חברה) - לפי הטלפון שהלקוחה מסרה. מותר רק ללידים/מספרים חדשים: אם המספר שייך
         # ללקוחה קיימת (פעילה או לשעבר) לא רושמים ולא מגלים שום דבר עליה (כלל 2), רק כשל כללי שמועבר לצוות
@@ -580,6 +610,16 @@ def _build_tool_executors(repos, caller_phone, last_user_text):
             existing = arbox_client.search_arbox_user_record_by_phone(api_key, target_phone)
             if existing and existing.get("user_role") != "lead":
                 return {"success": False, "reason": "לא ניתן לרשום מספר זה לשיעור ניסיון באופן אוטומטי"}
+        clash = _find_trial_clash(api_key, target_phone, schedule)
+        if clash:
+            return {
+                "success": False,
+                "reason": (
+                    f"היא כבר רשומה לשיעור ניסיון באותה שעה ({clash['class_name']} ב-{clash['start_time'][:5]}). "
+                    "אי אפשר להירשם לשני שיעורים באותה שעה - אם היא רוצה להחליף, קודם מבטלים את הקיים "
+                    "(cancel_trial_class) ורק אז רושמים לחדש"
+                ),
+            }
         user_id = _resolve_or_create_trial_user_id(api_key, full_name, location_id, target_phone)
         response = arbox_client.book_arbox_trial(api_key, user_id, schedule_id)
         if response.status_code == 200:
