@@ -330,8 +330,26 @@ class AutomationDB:
             conn, "אימון ניסיון - הגיעו ולא נרשמו - 2.12.26", ".winback_trial_came_2dec_recipients.json",
             "trial_no_show_winback", "2026-12-02T18:00",
         )
+        self._apply_blacklist_additions(conn)
         self._migrate_upgrade360_automations_to_templates(conn)
         return conn
+
+    # מספרים שביקשו הסרה ולא נכנסו אוטומטית (למשל "בבקשה הסר" לפני שהזיהוי הורחב, 3/12/2026) - נוספים
+    # לרשימת ההחרגה מקובץ מקומי שלא בגיט ([[phone, name], ...]), כי הריפו ציבורי. INSERT OR IGNORE - בטוח להריץ שוב
+    @staticmethod
+    def _apply_blacklist_additions(conn):
+        import datetime
+
+        try:
+            additions = json.loads(secret(".winback_blacklist_additions.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        conn.executemany(
+            "INSERT OR IGNORE INTO global_blacklist (tenant_id, phone, full_name, created_at) VALUES (1, ?, ?, ?)",
+            [(phone, name, now) for phone, name in additions],
+        )
+        conn.commit()
 
     # מיגרציה קלה: מוסיפה את last_run_at אם עוד לא קיימת - מתי לאחרונה אוטומציה מתוזמנת
     # (trigger_type='scheduled') הופעלה בפועל, כדי שלא תופעל פעמיים לאותה הזדמנות (ראו

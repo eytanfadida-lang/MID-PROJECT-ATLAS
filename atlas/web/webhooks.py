@@ -136,11 +136,18 @@ def _describe_paused_incoming(bot_config, caller_phone, message_type, info):
 # בלי תלות בהבנת המודל. בכוונה התאמה מדויקת (אחרי הסרת פיסוק/רווחים) ולא "מכילה" - כדי לא
 # לתפוס בטעות הודעה אמיתית שרק מזכירה את המילה בהקשר אחר
 _OPT_OUT_PHRASES = {"הסר", "הסירי", "הסירי אותי", "להסיר", "stop", "unsubscribe"}
+# 3/12/2026: "היי לא רלוונטי, בבקשה הסר" לא נתפס כי רק הודעה שכולה "הסר" נחשבה. עכשיו גם הודעה קצרה
+# (עד 8 מילים) שאחת המילים בה היא מילת הסרה - הודעה ארוכה שרק מזכירה את המילה עדיין לא נתפסת
+_OPT_OUT_WORDS = {"הסר", "הסירי", "הסירו", "תסירי", "תסירו", "להסיר", "הסרה", "stop", "unsubscribe"}
+_OPT_OUT_MAX_WORDS = 8
 
 
 def _is_opt_out_message(text):
-    normalized = re.sub(r"[^\w\s]", "", (text or ""), flags=re.UNICODE).strip().casefold()
-    return normalized in _OPT_OUT_PHRASES
+    normalized = re.sub(r"[^\w\s]", " ", (text or ""), flags=re.UNICODE).casefold()
+    words = normalized.split()
+    if " ".join(words) in _OPT_OUT_PHRASES:
+        return True
+    return 0 < len(words) <= _OPT_OUT_MAX_WORDS and any(word in _OPT_OUT_WORDS for word in words)
 
 # טוקן להפעלת סנכרון Arbox דרך HTTP (למשל משירות cron חיצוני, בסביבות אירוח בלי background thread/Scheduled Tasks)
 ARBOX_SYNC_TOKEN_FILE = secret(".arbox_sync_token")
@@ -596,6 +603,11 @@ def whatsapp_customer_webhook():
         repos.customer_bot_messages.log(
             caller_phone, "in", log_body, reply_phone_number_id, attachment_url=attachment_url
         )
+        # גם כשנציגה מטפלת בשיחה, "הסר" מכניס לרשימת ההחרגה (בלי הודעת אישור - הנציגה עונה בעצמה)
+        if message_type == "text" and _is_opt_out_message(text):
+            repos.automations.add_to_global_blacklist(
+                caller_phone, full_name=whatsapp_bot.extract_sender_profile_name(payload)
+            )
         return jsonify({"status": "ignored", "reason": "bot_paused"})
 
     # מסמך שהתקבל (למשל קורות חיים בתגובה לפנייה בנושא משרה) - מתקבל ונשמר בנפרד
