@@ -1,7 +1,7 @@
 // Tests for turning WhatsApp messages into app records (pure functions, no connection): `npm test`
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildContent, describe, isRecentIncoming, mapReceiptStatus, resolvePhone, toReceipts, toRecord, unwrap } from '../messages.js';
+import { buildContent, describe, isRecentIncoming, mapReceiptStatus, quoteOptions, resolvePhone, toReceipts, toRecord, unwrap } from '../messages.js';
 
 const key = (over = {}) => ({ id: 'ABC', remoteJid: '972501234567@s.whatsapp.net', fromMe: false, ...over });
 
@@ -92,4 +92,15 @@ test('offline ("append") messages: only recent ones from customers are accepted'
   assert.equal(isRecentIncoming({ key: { id: 'A' } }, now), false, 'no timestamp');
   assert.equal(isRecentIncoming(null, now), false);
   assert.equal(isRecentIncoming({ key: { id: 'A', fromMe: false }, messageTimestamp: { toNumber: () => now - 60 } }, now), true);
+});
+
+test('replies: the quoted message id is read, and an outbox quote becomes sendMessage options', async () => {
+  const reply = await toRecord({ key: key(), message: { extendedTextMessage: { text: 'כן', contextInfo: { stanzaId: 'Q1' } } } });
+  assert.equal(reply.reply_to_wamid, 'Q1');
+  assert.equal((await toRecord({ key: key(), message: { conversation: 'x' } })).reply_to_wamid, null);
+  const jid = '972501234567@s.whatsapp.net';
+  assert.deepEqual(quoteOptions({ body: 'x' }, jid), {});
+  assert.deepEqual(quoteOptions({ quote: { wamid: 'Q1', from_me: false, body: 'מה המחיר?' } }, jid), {
+    quoted: { key: { remoteJid: jid, id: 'Q1', fromMe: false }, message: { conversation: 'מה המחיר?' } },
+  });
 });

@@ -105,6 +105,19 @@
     </form>
 </div>
 
+{# חלונית פעולות להודעה - נפתחת בלחיצה ארוכה על בועה בטלפון (שם כפתורי הבועה מוסתרים) #}
+<div class="msg-sheet" id="msg-sheet" hidden>
+    <div class="msg-sheet-backdrop" data-sheet-close></div>
+    <div class="msg-sheet-panel" role="menu" aria-label="פעולות להודעה">
+        <div class="msg-sheet-preview" id="msg-sheet-preview"></div>
+        <button type="button" role="menuitem" data-sheet-act="reply">↩︎ השב</button>
+        <button type="button" role="menuitem" data-sheet-act="copy">⧉ העתק</button>
+        <button type="button" role="menuitem" data-sheet-act="edit">✎ ערוך</button>
+        <button type="button" role="menuitem" data-sheet-act="delete" class="msg-sheet-danger">🗑 מחק מהיומן</button>
+        <button type="button" class="msg-sheet-cancel" data-sheet-close>ביטול</button>
+    </div>
+</div>
+
 <script>
 (function () {
     var app = document.getElementById('chat-app');
@@ -176,6 +189,21 @@
 
     // שיחה פתוחה: גלילה להודעה האחרונה, והשיחה הפעילה נראית ברשימה
     var thread = document.querySelector('.chat-app-thread .chat-thread');
+    // stick: המסך "צמוד" לסוף השיחה (ההודעה האחרונה גלויה). כל עוד הוא צמוד - הודעה חדשה, תמונה שסיימה
+    // להיטען או מקלדת שנפתחה משאירים את הסוף גלוי. גללו למעלה - שום דבר לא מזיז את המסך, ומופיע "↓ חדשות"
+    var stick = true;
+    var unseenNew = 0;
+    function scrollToEnd() {
+        var t = document.querySelector('.chat-app-thread .chat-thread');
+        if (t) t.scrollTop = t.scrollHeight;
+    }
+    // הגרסה המקורית של כל רכיב בשיחה כפי שהגיע מהשרת - הרענון משווה מולה (ולא מול ה-DOM, שבו בועה
+    // יכולה להיות מסומנת/מוזזת זמנית)
+    function markSource(t) {
+        if (!t) return;
+        Array.prototype.forEach.call(t.children, function (el) { el.__src = el.outerHTML; });
+    }
+    markSource(thread);
     if (thread) thread.scrollTop = thread.scrollHeight;
     // ה-HTML של השיחה כפי שהשרת סיפק אותו (לא כולל בועות "שולח…" שנוספו כאן) - מולו משווים ברענון
     var lastThreadHtml = thread ? thread.innerHTML : null;
@@ -224,7 +252,9 @@
             var text = body.value.trim();
             var attached = file.files && file.files.length > 0 ? file.files[0] : null;
             var data = new FormData(form);
-            var bubble = addPendingBubble(text, !attached ? '' : file.files.length > 1 ? file.files.length + ' קבצים' : attached.name);
+            var quote = replyQuoteElement();
+            clearReply();
+            var bubble = addPendingBubble(text, !attached ? '' : file.files.length > 1 ? file.files.length + ' קבצים' : attached.name, quote);
             body.value = '';
             file.value = '';
             refresh();
@@ -233,10 +263,11 @@
             sendInBackground(data, bubble);
         });
 
-        function addPendingBubble(text, attachmentName) {
+        function addPendingBubble(text, attachmentName, quote) {
             var threadEl = document.querySelector('.chat-app-thread .chat-thread');
             var el = document.createElement('div');
             el.className = 'chat-bubble chat-bubble-out chat-bubble-pending';
+            if (quote) el.appendChild(quote);
             if (attachmentName) {
                 var att = document.createElement('div');
                 att.className = 'chat-attachment-file';
@@ -248,6 +279,7 @@
             status.className = 'chat-time chat-pending-status';
             el.appendChild(status);
             threadEl.appendChild(el);
+            stick = true;
             threadEl.scrollTop = threadEl.scrollHeight;
             pendingBubbles.push(el);
             return el;
@@ -342,16 +374,52 @@
         return document.body.classList.contains('page-chat-thread') && listEl.offsetParent === null;
     }
     // מחליפה את ההודעות וכותרת השיחה בגרסה טרייה (מתוך דף מלא או מתוך פאנל השיחה בלבד)
+    // מעדכנת את השיחה במקום: בועה שלא השתנתה נשארת אותו רכיב בדיוק (תמונה לא נטענת מחדש, הגלילה לא
+    // זזה), בועה שהשתנתה (למשל סטטוס "נמסרה") מוחלפת, חדשות נוספות במקומן ושנמחקו יורדות. קודם הוחלפה כל
+    // השיחה בכל רענון - וזה מה שגרם למסך "לברוח" בטלפון
+    function patchThread(cur, fresh) {
+        var existing = {};
+        Array.prototype.forEach.call(cur.children, function (el) {
+            if (el.dataset && el.dataset.key) existing[el.dataset.key] = el;
+        });
+        var keep = [];
+        var prev = null;
+        var added = 0;
+        Array.prototype.slice.call(fresh.children).forEach(function (f) {
+            var src = f.outerHTML;
+            var el = f.dataset && f.dataset.key ? existing[f.dataset.key] : null;
+            if (el && el.__src !== src) {
+                cur.replaceChild(f, el);
+                el = f;
+            } else if (!el) {
+                el = f;
+                if (el.classList.contains('chat-bubble-in')) added++;
+            }
+            el.__src = src;
+            var expected = prev ? prev.nextSibling : cur.firstChild;
+            if (expected !== el) cur.insertBefore(el, expected);
+            keep.push(el);
+            prev = el;
+        });
+        Array.prototype.slice.call(cur.children).forEach(function (el) {
+            if (keep.indexOf(el) === -1 && pendingBubbles.indexOf(el) === -1) el.remove();
+        });
+        pendingBubbles.forEach(function (el) { cur.appendChild(el); });
+        return added;
+    }
     function applyThread(root) {
         var curThread = document.querySelector('.chat-app-thread .chat-thread');
         var freshThread = root.querySelector('.chat-thread');
         if (curThread && freshThread && freshThread.innerHTML !== lastThreadHtml) {
             lastThreadHtml = freshThread.innerHTML;
-            var nearBottom = curThread.scrollHeight - curThread.scrollTop - curThread.clientHeight < 80;
-            var keep = curThread.scrollTop;
-            curThread.innerHTML = freshThread.innerHTML;
-            pendingBubbles.forEach(function (el) { curThread.appendChild(el); });
-            curThread.scrollTop = nearBottom || pendingBubbles.length ? curThread.scrollHeight : keep;
+            var keepTop = curThread.scrollTop;
+            var added = patchThread(curThread, freshThread);
+            if (stick || pendingBubbles.length) {
+                curThread.scrollTop = curThread.scrollHeight;
+            } else {
+                curThread.scrollTop = keepTop;
+                if (added) { unseenNew += added; updateJump(); }
+            }
         }
         swapHtml(document.querySelector('.chat-thread-header'), root.querySelector('.chat-thread-header'));
     }
@@ -476,6 +544,269 @@
         });
     }
 
+    // --- גלילה יציבה: המסך זז רק כשהוא "צמוד" לסוף השיחה (ראו stick). תמונה שסיימה להיטען, מקלדת שנפתחה
+    // או שורת "משיב/ה ל..." שהופיעה - משאירים את ההודעה האחרונה גלויה. גללו למעלה - כפתור "↓" חוזר לסוף ---
+    function currentThread() { return threadWrap.querySelector('.chat-thread'); }
+    function updateJump() {
+        var t = currentThread();
+        var btn = threadWrap.querySelector('.chat-jump');
+        if (!t) return;
+        if (!btn) {
+            btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'chat-jump';
+            btn.setAttribute('aria-label', 'מעבר להודעות האחרונות');
+            threadWrap.appendChild(btn);
+        }
+        btn.hidden = stick;
+        btn.textContent = '↓';
+        if (unseenNew) {
+            var badge = document.createElement('b');
+            badge.textContent = unseenNew;
+            btn.appendChild(badge);
+        }
+        btn.style.bottom = (threadWrap.clientHeight - (t.offsetTop + t.clientHeight) + 12) + 'px';
+    }
+    threadWrap.addEventListener('scroll', function (e) {
+        var t = e.target;
+        if (!t.classList || !t.classList.contains('chat-thread')) return;
+        var was = stick;
+        stick = t.scrollHeight - t.scrollTop - t.clientHeight < 60;
+        if (stick) unseenNew = 0;
+        if (was !== stick) updateJump();
+    }, true);
+    function keepEndOnLoad(e) {
+        if (stick && e.target && /^(IMG|VIDEO)$/.test(e.target.tagName)) scrollToEnd();
+    }
+    threadWrap.addEventListener('load', keepEndOnLoad, true);
+    threadWrap.addEventListener('loadedmetadata', keepEndOnLoad, true);
+    var threadResize = window.ResizeObserver ? new ResizeObserver(function () { if (stick) scrollToEnd(); updateJump(); }) : null;
+    function observeThread() {
+        if (!threadResize) return;
+        threadResize.disconnect();
+        var t = currentThread();
+        if (t) threadResize.observe(t);
+    }
+    observeThread();
+
+    // --- השב להודעה: "השב" (כפתור בריחוף במחשב, החלקה/לחיצה ארוכה בטלפון) מציג מעל הכתיבה "משיב/ה ל...",
+    // וההודעה נשלחת בוואטסאפ כתגובה עם ציטוט. רק להודעות שיש להן מזהה וואטסאפ (data-reply) ---
+    function bubbleText(b) {
+        var edit = b.querySelector('.chat-msg-edit');
+        if (edit) return edit.dataset.body || '';
+        var c = b.cloneNode(true);
+        c.querySelectorAll('button, .chat-time, .chat-status, .chat-failed-box').forEach(function (x) { x.remove(); });
+        return c.textContent.trim();
+    }
+    function startReply(b) {
+        var formEl = document.querySelector('.chat-reply-form');
+        var bar = document.getElementById('chat-reply-bar');
+        var input = document.getElementById('chat-reply-to');
+        if (!formEl || !bar || !input || !b || !b.dataset.reply) return;
+        var out = b.classList.contains('chat-bubble-out');
+        input.value = b.dataset.id;
+        bar.querySelector('.chat-reply-bar-text').classList.toggle('is-out', out);
+        document.getElementById('chat-reply-bar-who').textContent = out ? 'אנחנו' : (formEl.dataset.firstName || 'הלקוחה');
+        document.getElementById('chat-reply-bar-body').textContent = bubbleText(b) || '📎 קובץ מצורף';
+        bar.hidden = false;
+        document.getElementById('chat-body').focus();
+    }
+    function clearReply() {
+        var bar = document.getElementById('chat-reply-bar');
+        var input = document.getElementById('chat-reply-to');
+        if (input) input.value = '';
+        if (bar) bar.hidden = true;
+    }
+    // ציטוט לבועת "שולח…" - כמו שיוצג אחרי שהשרת יאשר
+    function replyQuoteElement() {
+        var input = document.getElementById('chat-reply-to');
+        if (!input || !input.value) return null;
+        var text = document.querySelector('#chat-reply-bar .chat-reply-bar-text');
+        var q = document.createElement('div');
+        q.className = 'chat-quote' + (text.classList.contains('is-out') ? ' chat-quote-out' : '');
+        var who = document.createElement('strong');
+        who.textContent = document.getElementById('chat-reply-bar-who').textContent;
+        var body = document.createElement('span');
+        body.textContent = document.getElementById('chat-reply-bar-body').textContent;
+        q.appendChild(who);
+        q.appendChild(body);
+        return q;
+    }
+    function bubbleById(id) { return threadWrap.querySelector('.chat-bubble[data-id="' + id + '"]'); }
+    threadWrap.addEventListener('click', function (e) {
+        var replyBtn = e.target.closest('.chat-msg-reply');
+        if (replyBtn) { e.preventDefault(); startReply(replyBtn.closest('.chat-bubble')); return; }
+        if (e.target.closest('#chat-reply-cancel')) { clearReply(); return; }
+        var quote = e.target.closest('.chat-quote[data-quote-id]');
+        if (quote) {
+            var target = bubbleById(quote.dataset.quoteId);
+            if (!target) return;
+            target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            target.classList.remove('chat-bubble-flash');
+            void target.offsetWidth;
+            target.classList.add('chat-bubble-flash');
+            return;
+        }
+        var jump = e.target.closest('.chat-jump');
+        if (jump) {
+            var t = currentThread();
+            if (t) t.scrollTo({ top: t.scrollHeight, behavior: 'smooth' });
+            return;
+        }
+        // תפריט ⋮ בכותרת (טלפון)
+        var more = e.target.closest('.chat-more-btn');
+        if (more) {
+            var open = !threadWrap.classList.contains('chat-actions-open');
+            threadWrap.classList.toggle('chat-actions-open', open);
+            more.setAttribute('aria-expanded', open ? 'true' : 'false');
+            return;
+        }
+        if (e.target.closest('.chat-header-actions .chat-info-toggle')) threadWrap.classList.remove('chat-actions-open');
+    });
+    document.addEventListener('click', function (e) {
+        if (threadWrap.classList.contains('chat-actions-open') && !e.target.closest('.chat-header-actions, .chat-more-btn')) {
+            threadWrap.classList.remove('chat-actions-open');
+        }
+    });
+
+    // --- חלונית פעולות להודעה (טלפון): לחיצה ארוכה על בועה - השב / העתק / ערוך / מחק. החלקת בועה לצד - השב ---
+    var sheet = document.getElementById('msg-sheet');
+    var sheetId = null;
+    function openSheet(b) {
+        sheetId = b.dataset.id;
+        var text = bubbleText(b);
+        document.getElementById('msg-sheet-preview').textContent = text || '📎 קובץ מצורף';
+        sheet.querySelector('[data-sheet-act="reply"]').hidden = !b.dataset.reply || !document.getElementById('chat-reply-to');
+        sheet.querySelector('[data-sheet-act="copy"]').hidden = !text;
+        sheet.querySelector('[data-sheet-act="edit"]').hidden = !b.querySelector('.chat-msg-edit');
+        sheet.querySelector('[data-sheet-act="delete"]').hidden = !b.querySelector('.chat-msg-delete');
+        sheet.hidden = false;
+    }
+    function closeSheet() {
+        sheet.hidden = true;
+        var b = sheetId && bubbleById(sheetId);
+        if (b) b.classList.remove('is-pressed');
+        sheetId = null;
+    }
+    function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(function () {});
+            return;
+        }
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (err) { /* לא נתמך */ }
+        ta.remove();
+    }
+    sheet.addEventListener('click', function (e) {
+        if (e.target.closest('[data-sheet-close]')) { closeSheet(); return; }
+        var act = e.target.closest('[data-sheet-act]');
+        if (!act) return;
+        // הבועה עשויה להתחלף ברענון בזמן שהחלונית פתוחה - מחפשים את הנוכחית לפי המזהה
+        var b = sheetId && bubbleById(sheetId);
+        closeSheet();
+        if (!b) return;
+        var a = act.dataset.sheetAct;
+        if (a === 'reply') startReply(b);
+        else if (a === 'copy') copyText(bubbleText(b));
+        else if (a === 'edit' && b.querySelector('.chat-msg-edit')) b.querySelector('.chat-msg-edit').click();
+        else if (a === 'delete' && b.querySelector('.chat-msg-delete')) b.querySelector('.chat-msg-delete').click();
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
+
+    var press = null;
+    var suppressClickUntil = 0;
+    function endPress(cancelSwipe) {
+        if (!press) return;
+        clearTimeout(press.timer);
+        var b = press.b;
+        b.classList.remove('is-pressed');
+        if (press.swiping) {
+            b.classList.remove('is-swiping');
+            b.classList.add('is-settling');
+            b.style.transform = '';
+            setTimeout(function () { b.classList.remove('is-settling'); }, 200);
+            if (!cancelSwipe && Math.abs(press.dx) >= 56) {
+                suppressClickUntil = Date.now() + 400;
+                startReply(b);
+            }
+        }
+        press = null;
+    }
+    threadWrap.addEventListener('touchstart', function (e) {
+        var b = e.target.closest('.chat-thread .chat-bubble[data-id]');
+        if (!b || e.touches.length !== 1 || !sheet.hidden) return;
+        var t = e.touches[0];
+        press = { b: b, x: t.clientX, y: t.clientY, dx: 0, swiping: false };
+        press.timer = setTimeout(function () {
+            if (!press || press.swiping) return;
+            var held = press.b;
+            press = null;
+            held.classList.add('is-pressed');
+            suppressClickUntil = Date.now() + 700;
+            openSheet(held);
+        }, 450);
+    }, { passive: true });
+    threadWrap.addEventListener('touchmove', function (e) {
+        if (!press) return;
+        var t = e.touches[0];
+        var dx = t.clientX - press.x, dy = t.clientY - press.y;
+        if (!press.swiping) {
+            if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) { endPress(true); return; }
+            if (Math.abs(dx) > 12 && press.b.dataset.reply && document.getElementById('chat-reply-to')) {
+                press.swiping = true;
+                clearTimeout(press.timer);
+                press.b.classList.add('is-swiping');
+            } else if (Math.abs(dx) > 10) { endPress(true); return; }
+        }
+        if (press.swiping) {
+            press.dx = Math.max(-80, Math.min(80, dx));
+            press.b.style.transform = 'translateX(' + press.dx + 'px)';
+        }
+    }, { passive: true });
+    threadWrap.addEventListener('touchend', function () { endPress(false); });
+    threadWrap.addEventListener('touchcancel', function () { endPress(true); });
+    // אחרי לחיצה ארוכה/החלקה - לא לפתוח בטעות את התמונה/הקישור שמתחת לאצבע
+    threadWrap.addEventListener('click', function (e) {
+        if (Date.now() < suppressClickUntil && e.target.closest('.chat-thread')) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }, true);
+    // אנדרואיד (וכרום) מפעילים contextmenu בלחיצה ארוכה - פותחים את החלונית שלנו במקום תפריט הדפדפן
+    threadWrap.addEventListener('contextmenu', function (e) {
+        if (!window.matchMedia('(hover: none)').matches) return;
+        var b = e.target.closest('.chat-thread .chat-bubble[data-id]');
+        if (!b) return;
+        e.preventDefault();
+        if (sheet.hidden) { endPress(true); openSheet(b); }
+    });
+
+    // --- אייפון: גובה השיחה = האזור הגלוי בפועל (visualViewport - בלי המקלדת), והעמוד עצמו לא נגרר.
+    // בלי זה, פתיחת המקלדת או גלילה מעבר לקצה הזיזו את כל המסך ("בורח") ---
+    var vv = window.visualViewport;
+    function fitViewport() {
+        if (!vv) return;
+        var rootStyle = document.documentElement.style;
+        rootStyle.setProperty('--chat-vh', Math.round(vv.height) + 'px');
+        rootStyle.setProperty('--chat-vtop', Math.round(vv.offsetTop) + 'px');
+    }
+    if (vv) {
+        vv.addEventListener('resize', fitViewport);
+        vv.addEventListener('scroll', fitViewport);
+        fitViewport();
+    }
+    document.addEventListener('touchmove', function (e) {
+        if (!document.body.classList.contains('page-chat-thread') || window.innerWidth > 800) return;
+        if (e.target.closest && e.target.closest('.chat-thread, textarea, .chat-info, .qr-panel, .msg-sheet-panel, .chat-header-actions, .chat-reply-bar')) return;
+        e.preventDefault();
+    }, { passive: false });
+
     // --- מעבר בין שיחות בלי לטעון את כל הדף: לחיצה על שיחה ברשימה מביאה מהשרת רק את פאנל השיחה
     // (fragment=1) ומחליפה אותו; הרשימה, החיפוש והסינון נשארים. כתובת הדף מתעדכנת (pushState) כך שכפתור
     // "חזרה" ורענון עובדים כרגיל. אם משהו נכשל - נופלים לניווט רגיל ---
@@ -505,11 +836,15 @@
         recountUnread();
     }
     function resetThreadState() {
-        threadWrap.classList.remove('chat-info-open');
+        threadWrap.classList.remove('chat-info-open', 'chat-actions-open');
         pendingBubbles = [];
         thread = threadWrap.querySelector('.chat-thread');
         lastThreadHtml = thread ? thread.innerHTML : null;
+        markSource(thread);
+        stick = true;
+        unseenNew = 0;
         if (thread) thread.scrollTop = thread.scrollHeight;
+        observeThread();
         bindForm();
     }
     function openConversation(url, push) {

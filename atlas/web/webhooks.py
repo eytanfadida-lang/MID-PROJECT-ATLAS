@@ -594,6 +594,14 @@ def whatsapp_customer_webhook():
         repos.whatsapp_state.mark_processed(message_id)
 
     caller_phone = normalize_phone(from_number)
+    # נשמרים עם כל הודעה נכנסת: ה-wamid שלה (כדי שאפשר יהיה להשיב לה בציטוט מהממשק), ואם הלקוחה
+    # ציטטה הודעה קודמת ("השב" בוואטסאפ) - לאיזו הודעה בשיחה
+    incoming_meta = {
+        "wamid": message_id or None,
+        "reply_to_id": repos.customer_bot_messages.find_id_by_wamid(
+            caller_phone, whatsapp_bot.extract_context_message_id(payload)
+        ),
+    }
 
     # בוט מושהה לשיחה הזו (נציגה כותבת ישירות, ראו bot_conversations.toggle_bot_pause) -
     # עדיין מתעדים ביומן (כולל מדיה/תמלול, ראו _describe_paused_incoming) אבל לא שולחים
@@ -601,7 +609,7 @@ def whatsapp_customer_webhook():
     if repos.customer_bot_messages.is_bot_paused(caller_phone):
         log_body, attachment_url = _describe_paused_incoming(bot_config, caller_phone, message_type, text)
         repos.customer_bot_messages.log(
-            caller_phone, "in", log_body, reply_phone_number_id, attachment_url=attachment_url
+            caller_phone, "in", log_body, reply_phone_number_id, attachment_url=attachment_url, **incoming_meta
         )
         # גם כשנציגה מטפלת בשיחה, "הסר" מכניס לרשימת ההחרגה (בלי הודעת אישור - הנציגה עונה בעצמה)
         if message_type == "text" and _is_opt_out_message(text):
@@ -631,7 +639,7 @@ def whatsapp_customer_webhook():
             "in",
             f"[קובץ: {document_info.get('filename') or 'מסמך'}]",
             reply_phone_number_id,
-            attachment_url=attachment_url,
+            attachment_url=attachment_url, **incoming_meta,
         )
 
         thank_you_text = "תודה רבה! קיבלתי את הקובץ ואחזור אלייך עם כל הפרטים בהקדם 🙏"
@@ -689,7 +697,7 @@ def whatsapp_customer_webhook():
         if media_info.get("caption"):
             log_body += f" {media_info['caption']}"
         repos.customer_bot_messages.log(
-            caller_phone, "in", log_body, reply_phone_number_id, attachment_url=attachment_url
+            caller_phone, "in", log_body, reply_phone_number_id, attachment_url=attachment_url, **incoming_meta
         )
 
         thank_you_text = f"תודה! קיבלתי את ה{kind_label}, אעביר את זה הלאה ונחזור אלייך בהקדם 🙏"
@@ -737,7 +745,7 @@ def whatsapp_customer_webhook():
         if not transcript:
             repos.customer_bot_messages.log(
                 caller_phone, "in", "[הודעה קולית - תמלול נכשל]", reply_phone_number_id,
-                attachment_url=incoming_attachment_url,
+                attachment_url=incoming_attachment_url, **incoming_meta,
             )
             fallback_text = "לא הצלחתי להבין את ההודעה הקולית - אפשר לכתוב לי? 🙏"
             fallback_response = whatsapp_bot.send_text_message(
@@ -781,13 +789,13 @@ def whatsapp_customer_webhook():
             reaction_info = text or {}
             emoji = reaction_info.get("emoji") or ""
             reaction_body = "[הסירה תגובת אימוג'י]" if not emoji else f"[תגובת אימוג'י: {emoji}]"
-            repos.customer_bot_messages.log(caller_phone, "in", reaction_body, reply_phone_number_id)
+            repos.customer_bot_messages.log(caller_phone, "in", reaction_body, reply_phone_number_id, **incoming_meta)
             return jsonify({"status": "ignored", "reason": "reaction"})
 
         fallback_text = "אני יכול לקרוא כרגע רק הודעות טקסט - אפשר לכתוב לי? 🙏"
         repos.customer_bot_messages.log(
             caller_phone, "in", f"[הודעה לא-טקסטואלית: {message_type}]", reply_phone_number_id,
-            attachment_url=incoming_attachment_url,
+            attachment_url=incoming_attachment_url, **incoming_meta,
         )
         fallback_response = whatsapp_bot.send_text_message(
             bot_config, from_number, fallback_text, phone_number_id=reply_phone_number_id
@@ -805,7 +813,7 @@ def whatsapp_customer_webhook():
     # ב-engine.py) כדי שתפסיק לקבל הודעות תפוצה/שיווק באמת, לא רק הבטחה בטקסט ההודעה
     if _is_opt_out_message(text):
         repos.customer_bot_messages.log(
-            caller_phone, "in", text, reply_phone_number_id, attachment_url=incoming_attachment_url
+            caller_phone, "in", text, reply_phone_number_id, attachment_url=incoming_attachment_url, **incoming_meta
         )
         repos.automations.add_to_global_blacklist(caller_phone, full_name=sender_name)
         confirm_text = "בוצע - לא תקבלי יותר הודעות תפוצה/שיווק מאיתנו. אם תרצי לחזור בעתיד, פשוט תכתבי לנו 💛"
@@ -819,7 +827,7 @@ def whatsapp_customer_webhook():
         return jsonify({"status": "ok", "reason": "opted_out"})
 
     repos.customer_bot_messages.log(
-        caller_phone, "in", text, reply_phone_number_id, attachment_url=incoming_attachment_url
+        caller_phone, "in", text, reply_phone_number_id, attachment_url=incoming_attachment_url, **incoming_meta
     )
     try:
         reply_text = customer_assistant.answer_question(repos, caller_phone, text, sender_name=sender_name)

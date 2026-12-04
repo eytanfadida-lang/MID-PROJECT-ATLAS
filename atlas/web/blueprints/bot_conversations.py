@@ -472,6 +472,12 @@ def reply(phone):
     repos = get_repos()
     # עונה מאותו מספר שבו התנהלה השיחה עד כה - רלוונטי מרגע שכמה מספרים מחוברים
     bot_phone_number_id = repos.customer_bot_messages.get_latest_bot_phone_number_id(phone)
+    # "השב" להודעה מסוימת: נשלח בוואטסאפ כתגובה עם ציטוט. רק הודעה מהשיחה הזו שיש לה wamid (אחרת אין
+    # למה לצטט, וההודעה נשלחת כרגילה)
+    reply_to_id = request.form.get("reply_to", type=int)
+    reply_to_wamid = repos.customer_bot_messages.get_wamid(phone, reply_to_id) if reply_to_id else None
+    if not reply_to_wamid:
+        reply_to_id = None
 
     # שיחה דרך חשבון "לא רשמי" (מכשיר מקושר): ההודעה נכנסת לתור, והתהליך שמחזיק את החיבור שולח אותה
     # (עד כמה שניות). נתיב נפרד לגמרי מה-API הרשמי, כולל מספרים זרים שלא עוברים נרמול ישראלי
@@ -488,7 +494,8 @@ def reply(phone):
                 attachment_name = uploaded_file.filename
                 attachment_url = _save_upload_locally(phone, uploaded_file)
             queued, result = linked_whatsapp.queue_outgoing(
-                repos, linked_id, phone, body if index == 0 else "", attachment_url, attachment_mime, attachment_name
+                repos, linked_id, phone, body if index == 0 else "", attachment_url, attachment_mime, attachment_name,
+                reply_to_id=reply_to_id if index == 0 else None,
             )
             if not queued:
                 return _reply_failed(phone, result, status=409)
@@ -516,18 +523,21 @@ def reply(phone):
                 response = whatsapp_bot.send_media_message(
                     bot_config, whatsapp_phone, media_id, media_type,
                     phone_number_id=bot_phone_number_id, caption=caption or None,
+                    context_message_id=reply_to_wamid if index == 0 else None,
                 )
                 repos.customer_bot_messages.log(
                     phone, "out", caption or "📎 " + uploaded_file.filename, bot_phone_number_id, attachment_url,
-                    wamid=whatsapp_bot.extract_wamid(response),
+                    wamid=whatsapp_bot.extract_wamid(response), reply_to_id=reply_to_id if index == 0 else None,
                 )
                 sent += 1
         else:
             response = whatsapp_bot.send_text_message(
-                bot_config, whatsapp_phone, body, phone_number_id=bot_phone_number_id
+                bot_config, whatsapp_phone, body, phone_number_id=bot_phone_number_id,
+                context_message_id=reply_to_wamid,
             )
             repos.customer_bot_messages.log(
-                phone, "out", body, bot_phone_number_id, None, wamid=whatsapp_bot.extract_wamid(response)
+                phone, "out", body, bot_phone_number_id, None, wamid=whatsapp_bot.extract_wamid(response),
+                reply_to_id=reply_to_id,
             )
     except Exception as exc:
         partial = f" (נשלחו {sent} מתוך {len(uploaded_files)} קבצים)" if sent else ""

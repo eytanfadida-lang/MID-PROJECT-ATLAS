@@ -130,16 +130,28 @@ class LinkedWhatsAppRepository:
         ).fetchall()
         for (outbox_id,) in stale:
             self.complete(outbox_id, ok=False, error="לא התקבל אישור שליחה - ייתכן שההודעה לא נשלחה")
+        # quote: אם ההודעה היא "השב" להודעה קודמת (reply_to_id ביומן) - הפרטים שהתהליך צריך כדי לשלוח אותה
+        # עם ציטוט: ה-wamid של ההודעה המצוטטת, מי שלח אותה והטקסט שלה. בלי wamid אין מה לצטט
         rows = self.conn.execute(
-            "SELECT id, account_id, to_digits, body, attachment_url, attachment_mime, attachment_name "
-            "FROM linked_whatsapp_outbox WHERE status = 'queued' ORDER BY id LIMIT ?", (limit,)
+            "SELECT o.id, o.account_id, o.to_digits, o.body, o.attachment_url, o.attachment_mime, o.attachment_name, "
+            "q.wamid, q.direction, q.body "
+            "FROM linked_whatsapp_outbox o "
+            "LEFT JOIN customer_bot_messages m ON m.id = o.message_id "
+            "LEFT JOIN customer_bot_messages q ON q.id = m.reply_to_id "
+            "WHERE o.status = 'queued' ORDER BY o.id LIMIT ?", (limit,)
         ).fetchall()
         now = _now()
         for row in rows:
             self.conn.execute("UPDATE linked_whatsapp_outbox SET status = 'sending', picked_at = ? WHERE id = ?", (now, row[0]))
         self.conn.commit()
         keys = ("id", "account_id", "to", "body", "attachment_url", "attachment_mime", "attachment_name")
-        return [dict(zip(keys, r)) for r in rows]
+        items = []
+        for r in rows:
+            item = dict(zip(keys, r[:7]))
+            if r[7]:
+                item["quote"] = {"wamid": r[7], "from_me": r[8] == "out", "body": (r[9] or "")[:1000]}
+            items.append(item)
+        return items
 
     # התהליך מדווח על תוצאת השליחה: מעדכנת את שורת התור, ואת שורת היומן (wamid + sent/failed).
     # אם בינתיים הגיעה מוואטסאפ "הודעה יוצאת" עם אותו wamid ונרשמה כשורה נוספת - מסירה את הכפילות

@@ -131,6 +131,17 @@ class LinkedWhatsAppOutboxTests(unittest.TestCase):
         self.assertEqual(first[0]["to"], "972501234567")
         self.assertEqual(self.repo.take_pending(), [])
 
+    def test_take_pending_includes_the_quoted_message_of_a_reply(self):
+        quoted_id = self.messages.log("0501234567", "in", "מה המחיר?", f"linked:{self.account}", wamid="Q1")
+        message_id = self.messages.log(
+            "0501234567", "out", "200 ש\"ח", f"linked:{self.account}", delivery_status="queued", reply_to_id=quoted_id
+        )
+        self.repo.enqueue(self.account, message_id, "972501234567", "200 ש\"ח")
+        self._queue("בלי ציטוט")
+        first, second = self.repo.take_pending()
+        self.assertEqual(first["quote"], {"wamid": "Q1", "from_me": False, "body": "מה המחיר?"})
+        self.assertNotIn("quote", second)
+
     def test_complete_success_sets_wamid_and_sent_and_removes_an_echo_duplicate(self):
         message_id, outbox_id = self._queue()
         echo_id = self.messages.log("0501234567", "out", "hi", f"linked:{self.account}", wamid="W1")

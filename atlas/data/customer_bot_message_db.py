@@ -54,6 +54,7 @@ class CustomerBotMessageDB:
     #   חזרה לעדכוני סטטוס משלוח (webhook נפרד, ראו extract_status_updates ב-bot.py)
     # deleted_at: מתי המנהלת מחקה את ההודעה מהיומן בממשק (מחיקה רכה - לא נמחקת פיזית, כדי לא
     #   לשבש את חישוב "חלון 24 השעות" בשליחת אוטומציות, ראו get_last_incoming_at). None = לא נמחקה
+    #   (מאז תכונת "השב להודעה" נשמר גם להודעות נכנסות - זה המזהה שמטא צריכה כדי לצטט אותן)
     # delivery_status: sent/delivered/read/failed - מתעדכן ע"י אותו webhook, None עד שמגיע
     #   עדכון ראשון (או להודעות ישנות שנשלחו לפני התכונה הזו)
     @staticmethod
@@ -64,6 +65,9 @@ class CustomerBotMessageDB:
             "wamid": "TEXT", "delivery_status": "TEXT",
             # מחיקה "רכה" מהיומן שבממשק (ראו delete_message בריפוזיטורי) - ההודעה נשארת במסד
             "deleted_at": "TEXT",
+            # תגובה להודעה (ציטוט): מזהה השורה של ההודעה שעליה הגיבו - בשתי הכיוונים (הלקוחה ציטטה הודעה
+            # שלנו, או שהמנהלת השיבה להודעה מסוימת מהממשק)
+            "reply_to_id": "INTEGER",
         }
         for name, column_type in new_columns.items():
             if name not in columns:

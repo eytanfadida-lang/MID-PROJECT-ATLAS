@@ -5,7 +5,7 @@ import pino from 'pino';
 import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { MAX_MEDIA_BYTES, buildContent, isRecentIncoming, toReceipts, toRecord, whySkipped } from './messages.js';
+import { MAX_MEDIA_BYTES, buildContent, isRecentIncoming, quoteOptions, toReceipts, toRecord, whySkipped } from './messages.js';
 
 const RECONNECT_DELAYS_MS = [2000, 5000, 10000, 30000];
 const FIRST_QR_TTL_S = 60; // WhatsApp keeps the first QR for 60s, later ones for 20s
@@ -86,7 +86,7 @@ export function createBaileysSessionFactory({ authDir, api, log = console.log })
           await sock.sendPresenceUpdate('composing', jid);
           await sleep(TYPING_MS[0] + Math.random() * (TYPING_MS[1] - TYPING_MS[0]));
           await sock.sendPresenceUpdate('paused', jid);
-          const result = await sock.sendMessage(jid, buildContent(item, bytes), { messageId });
+          const result = await sock.sendMessage(jid, buildContent(item, bytes), { messageId, ...quoteOptions(item, jid) });
           return { wamid: result?.key?.id || messageId };
         } catch (e) {
           sentIds.delete(messageId);

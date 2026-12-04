@@ -112,9 +112,12 @@ def ingest(repos, account_id, items):
         if not body and not attachment_url:
             skipped += 1
             continue
+        # הודעה שציטטה הודעה קודמת ("השב" בוואטסאפ) - מקשרים אותה להודעה המצוטטת ביומן, אם היא שם
+        reply_wamid = str(item.get("reply_to_wamid") or "")[:128] or None
         repos.customer_bot_messages.log(
             key, direction, body, bot_id(account_id), attachment_url, wamid=wamid,
             created_at=_to_local_iso(item.get("timestamp")), delivery_status="sent" if direction == "out" else None,
+            reply_to_id=repos.customer_bot_messages.find_id_by_wamid(key, reply_wamid),
         )
         accepted += 1
     return accepted, skipped
@@ -129,8 +132,10 @@ def apply_receipts(repos, updates):
     return applied
 
 
-def queue_outgoing(repos, account_id, phone, body, attachment_url=None, attachment_mime=None, attachment_name=None):
+def queue_outgoing(repos, account_id, phone, body, attachment_url=None, attachment_mime=None, attachment_name=None,
+                   reply_to_id=None):
     """מכניסה הודעה לתור השליחה של חשבון מקושר, ורושמת אותה ביומן במצב 'ממתינה'.
+    reply_to_id: הודעה ביומן שזו תגובה אליה - התהליך שולח אותה עם ציטוט (ראו take_pending).
     מחזירה (True, מזהה ההודעה) או (False, הסבר בעברית)."""
     account = repos.linked_whatsapp.get(account_id)
     if account is None:
@@ -141,7 +146,7 @@ def queue_outgoing(repos, account_id, phone, body, attachment_url=None, attachme
         return False, "שירות החיבור לוואטסאפ לא פועל כרגע, ולכן ההודעה לא נשלחה."
     log_body = body or ("[קובץ] " + (attachment_name or "") if attachment_url else "")
     message_id = repos.customer_bot_messages.log(
-        phone, "out", log_body, bot_id(account_id), attachment_url, delivery_status="queued"
+        phone, "out", log_body, bot_id(account_id), attachment_url, delivery_status="queued", reply_to_id=reply_to_id
     )
     repos.linked_whatsapp.enqueue(
         account_id, message_id, send_digits(phone), body or None, attachment_url, attachment_mime, attachment_name

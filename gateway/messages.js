@@ -58,6 +58,23 @@ export function describe(message) {
   return { body: '[הודעה לא-טקסטואלית]' };
 }
 
+// The id of the message this one replies to ("reply" in WhatsApp quotes an earlier message), or null.
+export function quotedId(message) {
+  const m = unwrap(message);
+  for (const value of Object.values(m)) {
+    const id = value && typeof value === 'object' ? value.contextInfo?.stanzaId : null;
+    if (id) return id;
+  }
+  return null;
+}
+
+// Options for sock.sendMessage that make an outbox item a reply quoting an earlier message (item.quote from the app).
+export function quoteOptions(item, jid) {
+  const q = item?.quote;
+  if (!q?.wamid) return {};
+  return { quoted: { key: { remoteJid: jid, id: String(q.wamid), fromMe: Boolean(q.from_me) }, message: { conversation: String(q.body || '') } } };
+}
+
 // Baileys message -> record for POST /gateway/accounts/<id>/messages (without the file bytes; the caller adds `attachment`).
 export async function toRecord(message, lookupLidToPhone) {
   if (!message?.message || !message.key?.id) return null;
@@ -76,6 +93,7 @@ export async function toRecord(message, lookupLidToPhone) {
     mime: info.mime || null,
     name: info.name || null,
     size: info.size || 0,
+    reply_to_wamid: quotedId(message.message),
   };
 }
 

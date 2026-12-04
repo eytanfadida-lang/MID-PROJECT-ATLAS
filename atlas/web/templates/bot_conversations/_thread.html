@@ -8,6 +8,10 @@
                     <strong>{{ active_conversation.full_name or active_phone }}</strong>
                     <span class="chat-header-sub">{% if active_conversation.full_name %}<bdi dir="ltr">{{ active_phone }}</bdi> · {% endif %}דרך: {{ active_bot_label }}</span>
                 </div>
+                {# בטלפון הפעולות מקופלות לתפריט ⋮ (שורה אחת לכותרת = יותר מקום להודעות); במחשב הכפתור מוסתר #}
+                <button type="button" class="chat-more-btn" aria-label="פעולות נוספות" aria-haspopup="menu" aria-expanded="false">
+                    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+                </button>
                 <div class="chat-header-actions">
                     <button type="button" class="btn btn-ghost btn-sm chat-info-toggle" aria-controls="chat-info" aria-expanded="false" title="פרטי הלקוחה מ-Arbox">פרטי לקוחה</button>
                     {% if not active_conversation.is_linked %}
@@ -48,20 +52,28 @@
             {% set this_day = (m.created_at | format_lead_datetime)[-10:] %}
             {% if this_day != day.last %}
             {% set day.last = this_day %}
-            <div class="chat-day-sep"><span>{{ this_day }}</span></div>
+            <div class="chat-day-sep" data-key="d{{ this_day }}"><span>{{ this_day }}</span></div>
             {% endif %}
             {# הרווחים בתבנית מוסרים בכוונה ({%- -%}): הבועה היא white-space: pre-wrap, ולכן כל רווח/שורה בין
                התגיות היה נשמר ומוסיף שורה ריקה בראש הבועה #}
-            <div class="chat-bubble {{ 'chat-bubble-in' if m.direction == 'in' else 'chat-bubble-out' }}">{# -#}
+            {# data-key: הרענון האוטומטי מעדכן רק בועות שהשתנו ומוסיף חדשות, במקום להחליף את כל השיחה (כך
+               תמונות לא נטענות מחדש והמסך לא "קופץ"). data-reply: אפשר להשיב להודעה בציטוט (יש לה wamid) #}
+            <div class="chat-bubble {{ 'chat-bubble-in' if m.direction == 'in' else 'chat-bubble-out' }}" data-key="m{{ m.id }}" data-id="{{ m.id }}"{% if m.can_reply %} data-reply="1"{% endif %}>{# -#}
                 <button type="button" class="chat-msg-delete" data-url="{{ url_for('bot_conversations.delete_message', phone=active_phone, message_id=m.id) }}" title="מחק מהיומן" aria-label="מחק הודעה מהיומן"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg></button>
+                {%- if m.can_reply -%}
+                <button type="button" class="chat-msg-reply" title="השב להודעה" aria-label="השב להודעה"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z"/></svg></button>
+                {%- endif -%}
+                {%- if m.reply_to -%}
+                <button type="button" class="chat-quote chat-quote-{{ m.reply_to.direction }}" data-quote-id="{{ m.reply_to.id }}" title="מעבר להודעה המצוטטת"><strong>{{ 'אנחנו' if m.reply_to.direction == 'out' else ((active_conversation.full_name or '').split(' ')[0] or 'הלקוחה') }}</strong><span>{{ m.reply_to.body }}</span></button>
+                {%- endif -%}
                 {%- if m.body -%}
                 <button type="button" class="chat-msg-edit" data-url="{{ url_for('bot_conversations.edit_message', phone=active_phone, message_id=m.id) }}" data-body="{{ m.body }}" data-direction="{{ m.direction }}" title="ערוך ביומן" aria-label="ערוך הודעה ביומן"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
                 {%- endif -%}
                 {%- if m.attachment_url -%}
                     {%- if m.attachment_url.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.webp')) -%}
-                    <a href="{{ m.attachment_url }}" target="_blank" rel="noopener"><img src="{{ m.attachment_url }}" class="chat-attachment-image" alt="תמונה מצורפת"></a>
+                    <a href="{{ m.attachment_url }}" target="_blank" rel="noopener"><img src="{{ m.attachment_url }}" class="chat-attachment-image" alt="תמונה מצורפת" decoding="async"></a>
                     {%- elif m.attachment_url.lower().endswith(('.mp4', '.3gp', '.mov', '.webm')) -%}
-                    <video src="{{ m.attachment_url }}" class="chat-attachment-image" controls></video>
+                    <video src="{{ m.attachment_url }}" class="chat-attachment-image" controls playsinline preload="metadata"></video>
                     {%- elif m.attachment_url.lower().endswith(('.ogg', '.oga', '.mp3', '.aac', '.amr', '.wav', '.m4a')) -%}
                     <audio src="{{ m.attachment_url }}" controls></audio>
                     {%- else -%}
@@ -77,10 +89,16 @@
         {% if linked_unavailable %}
         <div class="chat-linked-warn" role="status">{{ linked_unavailable }} <a href="{{ url_for('integrations.index') }}">לעמוד האינטגרציות</a></div>
         {% else %}
+        {# "משיב/ה ל..." - מוצג מעל שורת הכתיבה אחרי שבוחרים "השב" על הודעה; ✕ מבטל #}
+        <div class="chat-reply-bar" id="chat-reply-bar" hidden>
+            <div class="chat-reply-bar-text"><strong id="chat-reply-bar-who"></strong><span id="chat-reply-bar-body"></span></div>
+            <button type="button" class="chat-reply-bar-close" id="chat-reply-cancel" aria-label="ביטול התגובה">✕</button>
+        </div>
         <form method="post" action="{{ url_for('bot_conversations.reply', phone=active_phone) }}"
               class="chat-reply-form" enctype="multipart/form-data"
               data-first-name="{{ (active_conversation.full_name or '').split(' ')[0] if active_conversation else '' }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="reply_to" id="chat-reply-to" value="">
             <label class="chat-attach-btn" title="צירוף קובץ/תמונה">
                 <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M21 11.5 12.6 20a5 5 0 0 1-7-7L14 4.6a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"/></svg>
                 <input type="file" name="attachment" id="chat-attachment" multiple hidden>

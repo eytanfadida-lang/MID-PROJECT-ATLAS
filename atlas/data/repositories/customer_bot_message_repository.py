@@ -22,11 +22,12 @@ class CustomerBotMessageRepository:
     # נכנסות (אין "שליחה" שלנו) או אם השליחה נכשלה לפני שהוחזר wamid בכלל
     # created_at: ברירת המחדל "עכשיו"; הודעה שהגיעה מחשבון מקושר נושאת את זמן השליחה האמיתי שלה.
     # delivery_status: למשל 'queued' להודעה יוצאת שממתינה בתור. מחזירה את מזהה השורה שנוצרה
+    # reply_to_id: מזהה השורה של ההודעה שעליה זו תגובה (ציטוט), אם יש
     def log(self, phone, direction, body, bot_phone_number_id=None, attachment_url=None, wamid=None,
-            created_at=None, delivery_status=None):
+            created_at=None, delivery_status=None, reply_to_id=None):
         cursor = self.conn.execute(
             f"INSERT INTO {TABLE_NAME} (phone, direction, body, created_at, bot_phone_number_id, "
-            "attachment_url, wamid, delivery_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "attachment_url, wamid, delivery_status, reply_to_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 phone,
                 direction,
@@ -36,6 +37,7 @@ class CustomerBotMessageRepository:
                 attachment_url,
                 wamid,
                 delivery_status,
+                reply_to_id,
             ),
         )
         message_id = cursor.lastrowid
@@ -180,19 +182,47 @@ class CustomerBotMessageRepository:
         ).fetchone()[0]
         return f"{max_id}:{read_count}:{read_sum}:{deleted_count}:{status_score}"
 
+    # can_reply: יש להודעה wamid - רק אז אפשר לצטט אותה בוואטסאפ ("השב"). reply_to: ההודעה שהודעה זו
+    # מגיבה עליה (גוף מקוצר + כיוון), להצגת הציטוט בראש הבועה
     def get_by_phone(self, phone):
         rows = self.conn.execute(
-            f"SELECT direction, body, created_at, attachment_url, delivery_status, id FROM {TABLE_NAME} "
+            f"SELECT direction, body, created_at, attachment_url, delivery_status, id, wamid, reply_to_id FROM {TABLE_NAME} "
             "WHERE phone = ? AND deleted_at IS NULL ORDER BY id",
             (phone,),
         ).fetchall()
-        return [
+        messages = [
             {
                 "direction": row[0], "body": row[1], "created_at": row[2], "attachment_url": row[3],
-                "delivery_status": row[4], "id": row[5],
+                "delivery_status": row[4], "id": row[5], "can_reply": bool(row[6]), "reply_to_id": row[7],
+                "reply_to": None,
             }
             for row in rows
         ]
+        by_id = {m["id"]: m for m in messages}
+        for m in messages:
+            quoted = by_id.get(m["reply_to_id"]) if m["reply_to_id"] else None
+            if quoted:
+                m["reply_to"] = {
+                    "id": quoted["id"], "direction": quoted["direction"],
+                    "body": (quoted["body"] or ("📎 קובץ מצורף" if quoted["attachment_url"] else ""))[:200],
+                }
+        return messages
+
+    # מזהה השורה של הודעה לפי ה-wamid שלה בשיחה מסוימת (למשל ההודעה שהלקוחה ציטטה). None אם לא נמצאה
+    def find_id_by_wamid(self, phone, wamid):
+        if not wamid:
+            return None
+        row = self.conn.execute(
+            f"SELECT id FROM {TABLE_NAME} WHERE phone = ? AND wamid = ? ORDER BY id LIMIT 1", (phone, wamid)
+        ).fetchone()
+        return row[0] if row else None
+
+    # ה-wamid של הודעה בשיחה (כדי לצטט אותה בתשובה). בודקת שההודעה שייכת לטלפון הזה ולא נמחקה
+    def get_wamid(self, phone, message_id):
+        row = self.conn.execute(
+            f"SELECT wamid FROM {TABLE_NAME} WHERE id = ? AND phone = ? AND deleted_at IS NULL", (message_id, phone)
+        ).fetchone()
+        return row[0] if row and row[0] else None
 
     # מוחקת הודעה מהיומן בממשק - מחיקה "רכה" (deleted_at), לא פיזית: ההודעה נשארת במסד ולכן לא
     # משבשת את get_last_incoming_at (חלון 24 השעות של וואטסאפ קיים בפועל גם אם מחקנו את ההודעה

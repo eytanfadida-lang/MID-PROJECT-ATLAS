@@ -104,20 +104,24 @@ def verify_signature(config, raw_body, signature_header):
 # phone_number_id אופציונלי דורס את זה שב-config - נחוץ כשלאותה אפליקציה/WABA מחוברים
 # כמה מספרים (ראו extract_metadata_phone_number_id), כדי שהתגובה תישלח מאותו מספר
 # שהלקוח כתב אליו, לא תמיד מהמספר ה"ברירת מחדל" שקבוע ב-config
-def send_text_message(config, to, body, phone_number_id=None):
+# context_message_id: wamid של הודעה בשיחה - ההודעה תישלח כתגובה אליה (מוצגת אצל הלקוחה עם ציטוט)
+def send_text_message(config, to, body, phone_number_id=None, context_message_id=None):
     access_token = load_access_token(config)
     if not access_token:
         return None
     target_phone_number_id = phone_number_id or config.phone_number_id
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": to,
+        "type": "text",
+        "text": {"body": body},
+    }
+    if context_message_id:
+        payload["context"] = {"message_id": context_message_id}
     response = requests.post(
         f"https://graph.facebook.com/{GRAPH_API_VERSION}/{target_phone_number_id}/messages",
         headers={"Authorization": f"Bearer {access_token}"},
-        json={
-            "messaging_product": "whatsapp",
-            "to": to,
-            "type": "text",
-            "text": {"body": body},
-        },
+        json=payload,
         timeout=30,
     )
     _raise_for_meta_error(response)
@@ -144,7 +148,7 @@ def upload_media(config, file_bytes, filename, mime_type, phone_number_id=None):
 
 # שולחת הודעת מדיה (תמונה/מסמך) שכבר הועלתה (media_id מ-upload_media). media_type
 # הוא "image" או "document" - קובע גם את שם המפתח בגוף הבקשה (ככה ה-API של מטא דורש)
-def send_media_message(config, to, media_id, media_type, phone_number_id=None, caption=None):
+def send_media_message(config, to, media_id, media_type, phone_number_id=None, caption=None, context_message_id=None):
     access_token = load_access_token(config)
     if not access_token:
         return None
@@ -152,15 +156,18 @@ def send_media_message(config, to, media_id, media_type, phone_number_id=None, c
     media_payload = {"id": media_id}
     if caption:
         media_payload["caption"] = caption
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": to,
+        "type": media_type,
+        media_type: media_payload,
+    }
+    if context_message_id:
+        payload["context"] = {"message_id": context_message_id}
     response = requests.post(
         f"https://graph.facebook.com/{GRAPH_API_VERSION}/{target_phone_number_id}/messages",
         headers={"Authorization": f"Bearer {access_token}"},
-        json={
-            "messaging_product": "whatsapp",
-            "to": to,
-            "type": media_type,
-            media_type: media_payload,
-        },
+        json=payload,
         timeout=30,
     )
     _raise_for_meta_error(response)
@@ -347,6 +354,15 @@ def extract_status_updates(payload):
 # מפענחת הודעה נכנסת אחת מ-payload של webhook, מכל סוג (לא רק טקסט) - כדי שאפשר
 # יהיה להבחין בין "אין הודעה בכלל" (למשל התראת סטטוס משלוח) לבין "הודעה שהגיעה
 # אבל היא לא טקסט" (הודעה קולית/תמונה/מדבקה), ולהגיב לכל אחד מהם אחרת
+# ההודעה שהלקוחה ציטטה ("השב" בוואטסאפ) - ה-wamid שלה מופיע ב-context.id של ההודעה הנכנסת. None אם אין
+def extract_context_message_id(payload):
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            for message in (change.get("value") or {}).get("messages") or []:
+                return (message.get("context") or {}).get("id") or None
+    return None
+
+
 def extract_incoming_event(payload):
     for entry in payload.get("entry") or []:
         for change in entry.get("changes") or []:
