@@ -1,6 +1,12 @@
+import copy
 import datetime
 
 TABLE_NAME = "customer_bot_messages"
+
+# סיכום כל השיחות (get_conversation_summaries) נשמר בזיכרון לפי קובץ המסד + חתימת המצב: כל עוד לא הגיעה
+# הודעה, לא נקראה שיחה ולא השתנה סטטוס (ראו get_state_signature) - אין טעם להריץ שוב את השאילתה הכבדה
+# בכל כניסה לעמוד השיחות. מסד בזיכרון (בדיקות) לא נשמר
+_summaries_cache = {"key": None, "rows": None}
 
 # פונקציות שנקראות על כל הודעה *נכנסת* (מהלקוחה) מיד אחרי שנרשמה ביומן: (phone, body, attachment_url).
 # נרשמות באתחול האפליקציה (ראו factory.py) - כך התראות דחיפה (atlas/services/web_push.py) מקבלות כל
@@ -85,6 +91,18 @@ class CustomerBotMessageRepository:
     # הודעות יוצאות (תגובה ידנית/אוטומטית/אוטומציה) לא הופכות שיחה ל"לא נקראה" - זו הודעה
     # שאנחנו שלחנו ביודעין, לא משהו שהלקוחה שלחה אלינו וטרם ראינו
     def get_conversation_summaries(self, phone=None):
+        if phone is not None:
+            return self._query_summaries(phone)
+        db_file = next((row[2] for row in self.conn.execute("PRAGMA database_list") if row[1] == "main"), "")
+        key = (db_file, self.get_state_signature()) if db_file else None
+        if key is not None and _summaries_cache["key"] == key:
+            return copy.deepcopy(_summaries_cache["rows"])
+        summaries = self._query_summaries(None)
+        if key is not None:
+            _summaries_cache["key"], _summaries_cache["rows"] = key, copy.deepcopy(summaries)
+        return summaries
+
+    def _query_summaries(self, phone):
         rows = self.conn.execute(f"""
             SELECT phone,
                    COUNT(*) AS message_count,
@@ -185,12 +203,14 @@ class CustomerBotMessageRepository:
             "SELECT COUNT(*), COALESCE(SUM(last_read_message_id), 0) FROM bot_conversation_read_state"
         ).fetchone()
         # סטטוס משלוח של ההודעות (נשלחת/נמסרה/נקראה/נכשלה) משתנה בלי הודעה חדשה - נכלל בחתימה כדי שהתצוגה תתרענן
-        deleted_count, status_score = self.conn.execute(
+        # body_size: עריכת הודעה ביומן משנה את הטקסט בלי הודעה חדשה - כך גם היא מרעננת (ומבטלת את הסיכום השמור)
+        deleted_count, status_score, body_size = self.conn.execute(
             f"SELECT COUNT(deleted_at), COALESCE(SUM(CASE delivery_status WHEN 'queued' THEN 1 WHEN 'sent' THEN 2 "
-            f"WHEN 'delivered' THEN 3 WHEN 'read' THEN 4 WHEN 'failed' THEN 5 ELSE 0 END), 0) FROM {TABLE_NAME} WHERE id > ?",
+            f"WHEN 'delivered' THEN 3 WHEN 'read' THEN 4 WHEN 'failed' THEN 5 ELSE 0 END), 0), "
+            f"COALESCE(SUM(LENGTH(body)), 0) FROM {TABLE_NAME} WHERE id > ?",
             (max_id - self.SIGNATURE_WINDOW,),
         ).fetchone()
-        return f"{max_id}:{read_count}:{read_sum}:{deleted_count}:{status_score}"
+        return f"{max_id}:{read_count}:{read_sum}:{deleted_count}:{status_score}:{body_size}"
 
     # can_reply: יש להודעה wamid - רק אז אפשר לצטט אותה בוואטסאפ ("השב"). reply_to: ההודעה שהודעה זו
     # מגיבה עליה (גוף מקוצר + כיוון), להצגת הציטוט בראש הבועה

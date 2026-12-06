@@ -182,3 +182,35 @@ class LinkedWhatsAppOutboxTests(unittest.TestCase):
         self.assertEqual(self.messages.advance_delivery_status("W2", "delivered"), 0)
         self.assertEqual(self.messages.advance_delivery_status("W2", "failed"), 0)
         self.assertEqual(self.messages.advance_delivery_status("NOPE", "read"), 0)
+
+
+class ConversationSummaryCacheTests(unittest.TestCase):
+    """סיכום השיחות נשמר בזיכרון לפי חתימת המצב - וחייב להתעדכן בכל שינוי שרואים ברשימה."""
+
+    def setUp(self):
+        import os
+        import tempfile
+
+        from atlas.data.customer_bot_message_db import CustomerBotMessageDB
+        from atlas.data.repositories.customer_bot_message_repository import CustomerBotMessageRepository
+
+        path = os.path.join(tempfile.mkdtemp(), "summaries.db")
+        self.conn = CustomerBotMessageDB(path).conn
+        self.repo = CustomerBotMessageRepository(self.conn)
+
+    def _summary(self):
+        return {c["phone"]: c for c in self.repo.get_conversation_summaries()}
+
+    def test_cache_follows_new_messages_reads_edits_and_deletes(self):
+        first = self.repo.log("0501111111", "in", "שלום")
+        self.assertTrue(self._summary()["0501111111"]["unread"])
+        self._summary()["0501111111"]["unread"] = "mutated"  # מי שמשנה את התוצאה לא משנה את השמור
+        self.assertTrue(self._summary()["0501111111"]["unread"])
+        self.repo.mark_read("0501111111")
+        self.assertFalse(self._summary()["0501111111"]["unread"])
+        self.repo.edit_message("0501111111", first, "שלום, מה המחיר?")
+        self.assertEqual(self._summary()["0501111111"]["last_message_body"], "שלום, מה המחיר?")
+        self.repo.log("0502222222", "in", "היי")
+        self.assertEqual(set(self._summary()), {"0501111111", "0502222222"})
+        self.repo.delete_message("0502222222", self.repo.get_by_phone("0502222222")[0]["id"])
+        self.assertEqual(set(self._summary()), {"0501111111"})

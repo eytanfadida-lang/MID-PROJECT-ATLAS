@@ -254,15 +254,23 @@ def receive_arbox_sync_data():
         abort(403)
 
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload.get("users"), list):
+        abort(400)
+    return jsonify(apply_arbox_sync_payload(db_context.get_repos(), payload))
+
+
+# מעדכנת את המסד מנתוני Arbox שכבר נמשכו (משתמשים, מנויים, לוח שיעורים, ביקורים, אנשי קשר). נקראת
+# מנקודת הקצה למעלה (דחיפה מבחוץ), וגם ישירות מ-arbox_push_sync.py כשהוא רץ על אותו שרת כמו המסד - כך
+# העבודה הכבדה (עד דקה) לא תופסת תהליך של האתר ולא מאטה את מי שמשתמשת בו באותו רגע
+def apply_arbox_sync_payload(repos, payload):
     arbox_users = payload.get("users")
     if not isinstance(arbox_users, list):
-        abort(400)
+        raise ValueError("users must be a list")
 
     arbox_memberships = payload.get("memberships")
     if not isinstance(arbox_memberships, list):
         arbox_memberships = None
 
-    repos = db_context.get_repos()
     repos.arbox_member_cache.replace_all(arbox_users, arbox_memberships)
 
     schedule = payload.get("schedule")
@@ -291,7 +299,7 @@ def receive_arbox_sync_data():
 
     result = apply_arbox_users_to_leads(repos, arbox_users)
     _alert_arbox_usage(repos)
-    return jsonify(result)
+    return result
 
 
 VISIT_HISTORY_DAYS = 45

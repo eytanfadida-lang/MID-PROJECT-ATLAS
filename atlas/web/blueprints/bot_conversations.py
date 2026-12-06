@@ -77,12 +77,15 @@ CHAT_LIST_LIMIT = 150
 
 
 # בוחרת אילו שיחות להציג ברשימה, ומחזירה גם את המונים האמיתיים (על כל השיחות) לכפתורי הסינון
-def _list_context(conversations):
+# פרטי Arbox (שם, מנוי, חוב) נשלפים רק לשיחות שמוצגות בפועל - לא לכל אלף+ השיחות (היה החלק הכבד בטעינת
+# הרשימה בשרת). בחיפוש - לכולן, כי מחפשים גם לפי שם
+def _list_context(conversations, repos):
     total = len(conversations)
     unread = sum(1 for c in conversations if c.get("unread"))
     q = (request.args.get("q") or "").strip().lower()
     shown = conversations
     if q:
+        _with_names(conversations, repos)
         digits = re.sub(r"\D", "", q)
         shown = [
             c for c in conversations
@@ -93,8 +96,11 @@ def _list_context(conversations):
         keep = {c["phone"] for c in shown[:CHAT_LIST_LIMIT]}
         shown = [c for c in shown if c["phone"] in keep or c.get("unread")]
         truncated = True
+    if not q:
+        _with_names(shown, repos)
     return dict(
-        conversations=shown, total_count=total, unread_count=unread, list_truncated=truncated,
+        # nav_unread_chats: התגית בסרגל הניווט - אותו מספר שכבר חושב כאן (חוסך שאילתה נוספת על כל ההודעות)
+        conversations=shown, total_count=total, unread_count=unread, nav_unread_chats=unread, list_truncated=truncated,
         list_query=request.args.get("q") or "", number_labels=_number_labels(conversations),
     )
 
@@ -103,14 +109,12 @@ def _list_context(conversations):
 @admin_required
 def list_conversations():
     repos = get_repos()
-    conversations = _with_names(
-        _with_number_labels(repos.customer_bot_messages.get_conversation_summaries(), repos), repos
-    )
+    conversations = _with_number_labels(repos.customer_bot_messages.get_conversation_summaries(), repos)
     signature = repos.customer_bot_messages.get_state_signature()
     response = current_app.make_response(render_template(
         "bot_conversations/index.html", active_phone=None, messages=None,
         active_conversation=None, signature=signature,
-        **_list_context(conversations),
+        **_list_context(conversations, repos),
     ))
     response.headers["X-Chat-Signature"] = signature
     return response
@@ -408,15 +412,16 @@ def view_conversation(phone):
     if request.args.get("fragment") == "1" or (is_poll and request.args.get("parts") == "thread"):
         return _thread_fragment_response(repos, phone, messages)
 
-    conversations = _with_names(
-        _with_number_labels(repos.customer_bot_messages.get_conversation_summaries(), repos), repos
-    )
+    conversations = _with_number_labels(repos.customer_bot_messages.get_conversation_summaries(), repos)
+    list_context = _list_context(conversations, repos)
     active_conversation = next((c for c in conversations if c["phone"] == phone), None)
+    if active_conversation is not None and "full_name" not in active_conversation:
+        _with_names([active_conversation], repos)
     signature = repos.customer_bot_messages.get_state_signature()
     response = current_app.make_response(render_template(
         "bot_conversations/index.html",
         signature=signature,
-        **_list_context(conversations),
+        **list_context,
         **_thread_context(repos, phone, messages, active_conversation),
     ))
     response.headers["X-Chat-Signature"] = signature

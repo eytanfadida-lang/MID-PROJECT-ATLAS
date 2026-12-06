@@ -16,8 +16,11 @@ from atlas.services.time_utils import utc_now_to_israel
 if sys.stdout.encoding != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8")
 
-# רץ כמשימה מתוזמנת ב-PythonAnywhere (פעם בשעה) - מושך מ-Arbox ודוחף את התוצאה ל-POST
-# /tasks/arbox-sync-data באתר עצמו, שמעדכן את ה-DB. משתני הסביבה מוגדרים בפקודת המשימה.
+# רץ כמשימה מתוזמנת ב-PythonAnywhere (פעם בשעה) - מושך מ-Arbox ומעדכן את ה-DB. כשהמסד נמצא על אותו שרת
+# (PythonAnywhere) - כותב אליו ישירות (apply_arbox_sync_payload): קודם הנתונים נשלחו ב-POST לאתר עצמו,
+# והעדכון (50-60 שניות) תפס תהליך של האתר והאט אותו לכל מי שהשתמשה בו באותה דקה. בלי מסד מקומי (GitHub
+# Actions, הרצה ידנית) - נשלח כמו קודם ל-/tasks/arbox-sync-data. --http מכריח את הדרך הישנה.
+# משתני הסביבה מוגדרים בפקודת המשימה.
 #
 # תקציב: ל-Arbox יש מכסה של 20,000 בקשות בחודש (עד 500 רשומות בבקשה - מאומת). לכן (19/11/26):
 # - לא רץ בלילה (00:00-05:59 שעון ישראל) - 18 ריצות ביום במקום 96
@@ -50,6 +53,22 @@ def _month_usage(month):
         return None
 
 
+def _local_db_exists():
+    from atlas.data.db import DB_FILE
+    return os.path.isfile(DB_FILE)
+
+
+# אותה פונקציה שנקודת הקצה /tasks/arbox-sync-data מריצה, בתוך הקשר של האפליקציה (המאגרים נשענים על
+# flask.g) - אבל בתהליך של המשימה המתוזמנת, לא בתהליך של האתר
+def _apply_directly(payload):
+    from atlas.data import context as db_context
+    from atlas.factory import create_app
+    from atlas.web.webhooks import apply_arbox_sync_payload
+
+    with create_app().app_context():
+        return apply_arbox_sync_payload(db_context.get_repos(), payload)
+
+
 def _contacts_synced_today(today):
     try:
         return CONTACTS_STATE_FILE.read_text().strip() == today.isoformat()
@@ -61,6 +80,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--force", action="store_true", help="לרוץ גם בלילה ומעל הבלם")
     parser.add_argument("--full", action="store_true", help="למשוך את כל המשתמשים, כולל לידים ואנשי צוות")
+    parser.add_argument("--http", action="store_true", help="לשלוח לאתר ב-POST גם כשיש מסד מקומי")
     args = parser.parse_args()
 
     set_default_request_source("sync")
@@ -78,8 +98,10 @@ def main():
             return
 
     api_key = os.environ["ARBOX_API_KEY"]
-    target_url = os.environ["ARBOX_SYNC_TARGET_URL"]
-    token = os.environ["ARBOX_SYNC_TOKEN"]
+    direct = not args.http and _local_db_exists()
+    if not direct:
+        target_url = os.environ["ARBOX_SYNC_TARGET_URL"]
+        token = os.environ["ARBOX_SYNC_TOKEN"]
 
     # לקוחות - לא מסננים active="1", כדי שגם מנויים שפגו יגיעו עם active=0 והבוט יענה "המנוי שלך
     # הסתיים" במקום "לא נמצא". פעם ביום מושכים את כולם ומפצלים: לקוחות לקאש המנויים, השאר לקאש
@@ -125,9 +147,12 @@ def main():
     if contacts is not None:
         payload["contacts"] = contacts
 
-    response = requests.post(target_url, params={"token": token}, json=payload, timeout=60)
-    response.raise_for_status()
-    print(response.json())
+    if direct:
+        print(_apply_directly(payload))
+    else:
+        response = requests.post(target_url, params={"token": token}, json=payload, timeout=60)
+        response.raise_for_status()
+        print(response.json())
 
     if include_contacts:
         try:
