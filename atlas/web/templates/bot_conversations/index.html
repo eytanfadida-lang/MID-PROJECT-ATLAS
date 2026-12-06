@@ -105,6 +105,17 @@
     </form>
 </div>
 
+{# צפייה בקובץ/תמונה מתוך השיחה בטלפון - בתוך האפליקציה עם כפתור סגירה. באפליקציה המותקנת באייפון אין
+   כפתור "חזרה", וקישור שנפתח בה (target=_blank) השאיר את המסך תקוע על הקובץ #}
+<div class="file-viewer" id="file-viewer" hidden role="dialog" aria-modal="true" aria-label="צפייה בקובץ">
+    <div class="file-viewer-bar">
+        <button type="button" class="file-viewer-close" id="file-viewer-close" aria-label="סגירה">✕</button>
+        <span class="file-viewer-title" id="file-viewer-title"></span>
+        <a class="file-viewer-open" id="file-viewer-open" href="#" download>הורדה</a>
+    </div>
+    <div class="file-viewer-body" id="file-viewer-body"></div>
+</div>
+
 {# חלונית פעולות להודעה - נפתחת בלחיצה ארוכה על בועה בטלפון (שם כפתורי הבועה מוסתרים) #}
 <div class="msg-sheet" id="msg-sheet" hidden>
     <div class="msg-sheet-backdrop" data-sheet-close></div>
@@ -796,14 +807,54 @@
         rootStyle.setProperty('--chat-vh', Math.round(vv.height) + 'px');
         rootStyle.setProperty('--chat-vtop', Math.round(vv.offsetTop) + 'px');
     }
+    // רשימת השיחות בטלפון: הגובה נמדד בפועל עד סרגל הניווט התחתון (החישוב ב-CSS לא התאים לאפליקציה
+    // המותקנת באייפון, והרשימה נחתכה הרבה לפני הסרגל)
+    function fitList() {
+        if (window.innerWidth > 800 || !document.body.classList.contains('page-chat-list')) return;
+        var nav = document.querySelector('.bottom-nav');
+        var bottom = nav && getComputedStyle(nav).display !== 'none' ? nav.getBoundingClientRect().top : (vv ? vv.height : window.innerHeight);
+        var h = Math.floor(bottom - app.getBoundingClientRect().top - 8);
+        if (h > 200) app.style.setProperty('--chat-list-h', h + 'px');
+    }
+    window.addEventListener('resize', fitList);
+    window.addEventListener('load', fitList);
+    fitList();
     if (vv) {
         vv.addEventListener('resize', fitViewport);
         vv.addEventListener('scroll', fitViewport);
         fitViewport();
     }
+    // --- קבצים ותמונות בשיחה (טלפון): נפתחים בחלונית בתוך האפליקציה עם ✕, לא בדף חדש שאין ממנו חזרה ---
+    var viewer = document.getElementById('file-viewer');
+    var viewerBody = document.getElementById('file-viewer-body');
+    function openViewer(url, name) {
+        viewerBody.textContent = '';
+        var isImage = /\.(png|jpe?g|gif|webp)$/i.test(url);
+        var el = document.createElement(isImage ? 'img' : 'iframe');
+        el.src = url;
+        if (isImage) el.alt = name || ''; else el.title = name || 'קובץ';
+        viewerBody.appendChild(el);
+        document.getElementById('file-viewer-title').textContent = name || decodeURIComponent(url.split('/').pop()).replace(/^\d+_/, '');
+        document.getElementById('file-viewer-open').href = url;
+        viewer.hidden = false;
+    }
+    function closeViewer() {
+        viewer.hidden = true;
+        viewerBody.textContent = '';
+    }
+    document.getElementById('file-viewer-close').addEventListener('click', closeViewer);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !viewer.hidden) closeViewer(); });
+    threadWrap.addEventListener('click', function (e) {
+        if (window.innerWidth > 800 || e.defaultPrevented) return;
+        var link = e.target.closest('.chat-thread a[href]');
+        if (!link || link.origin !== window.location.origin || link.pathname.indexOf('/static/uploads/') !== 0) return;
+        e.preventDefault();
+        openViewer(link.href, link.classList.contains('chat-attachment-file') ? '' : 'תמונה');
+    });
+
     document.addEventListener('touchmove', function (e) {
         if (!document.body.classList.contains('page-chat-thread') || window.innerWidth > 800) return;
-        if (e.target.closest && e.target.closest('.chat-thread, textarea, .chat-info, .qr-panel, .msg-sheet-panel, .chat-header-actions, .chat-reply-bar')) return;
+        if (e.target.closest && e.target.closest('.chat-thread, textarea, .chat-info, .qr-panel, .msg-sheet-panel, .chat-header-actions, .chat-reply-bar, .file-viewer-body')) return;
         e.preventDefault();
     }, { passive: false });
 
@@ -883,6 +934,7 @@
         threadWrap.innerHTML = '<div class="chat-app-empty">בחר/י שיחה מהרשימה</div>';
         resetThreadState();
         setView('list');
+        fitList();
         highlightActive(null);
         inFlight = false;
         tick(true);  // בזמן שהשיחה הייתה פתוחה בטלפון הרשימה לא רועננה
