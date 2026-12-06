@@ -121,11 +121,18 @@ class CustomerBotMessageRepository:
     # קוראת לשיחה - נקראת כשהמנהלת פותחת אותה (ראו bot_conversations.view_conversation).
     # upsert ידני (לא ON CONFLICT) כדי להישאר תואם לגרסאות sqlite ישנות שכבר בשימוש בפרויקט.
     # שקטה (לא זורקת) אם אין עדיין הודעות לטלפון הזה - פשוט לא עושה כלום
+    # כתיבה רק כשיש באמת משהו חדש לסמן: השיחה הפתוחה מתרעננת כל כמה שניות, וכתיבה למסד (commit) איטית
+    # מאוד בשרת - קודם כל רענון כתב מחדש את אותו ערך
     def mark_read(self, phone):
         last_id = self.conn.execute(
             f"SELECT MAX(id) FROM {TABLE_NAME} WHERE phone = ?", (phone,)
         ).fetchone()[0]
         if last_id is None:
+            return
+        current = self.conn.execute(
+            "SELECT last_read_message_id FROM bot_conversation_read_state WHERE phone = ?", (phone,)
+        ).fetchone()
+        if current is not None and current[0] == last_id:
             return
         self.conn.execute("DELETE FROM bot_conversation_read_state WHERE phone = ?", (phone,))
         self.conn.execute(
@@ -167,19 +174,22 @@ class CustomerBotMessageRepository:
     # "חתימה" זולה של מצב כל השיחות (הודעה אחרונה + מצב קריאה) - העמוד בודק אותה כל כמה שניות
     # (ראו bot_conversations.poll_state) וטוען מחדש את הרשימה/השיחה רק כשהיא משתנה, כדי שלא
     # נריץ את השאילתות הכבדות של הרשימה (כולל חיפוש בקאש Arbox לכל שיחה) בכל בדיקה
+    # סטטוס משלוח ומחיקות נבדקים רק ב-SIGNATURE_WINDOW ההודעות האחרונות (חיפוש לפי מפתח ראשי, לא סריקה של
+    # כל הטבלה) - הבדיקה רצה כל 4 שניות לכל לשונית פתוחה, וסריקה מלאה הייתה איטית בשרת. שינוי בהודעה ישנה
+    # יותר (נדיר) נראה ברענון הבא של הדף; מחיקה מהממשק מרעננת מיד בכל מקרה
+    SIGNATURE_WINDOW = 1000
+
     def get_state_signature(self):
         max_id = self.conn.execute(f"SELECT MAX(id) FROM {TABLE_NAME}").fetchone()[0] or 0
         read_count, read_sum = self.conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(last_read_message_id), 0) FROM bot_conversation_read_state"
         ).fetchone()
-        deleted_count = self.conn.execute(
-            f"SELECT COUNT(*) FROM {TABLE_NAME} WHERE deleted_at IS NOT NULL"
-        ).fetchone()[0]
         # סטטוס משלוח של ההודעות (נשלחת/נמסרה/נקראה/נכשלה) משתנה בלי הודעה חדשה - נכלל בחתימה כדי שהתצוגה תתרענן
-        status_score = self.conn.execute(
-            f"SELECT COALESCE(SUM(CASE delivery_status WHEN 'queued' THEN 1 WHEN 'sent' THEN 2 WHEN 'delivered' THEN 3 "
-            f"WHEN 'read' THEN 4 WHEN 'failed' THEN 5 ELSE 0 END), 0) FROM {TABLE_NAME}"
-        ).fetchone()[0]
+        deleted_count, status_score = self.conn.execute(
+            f"SELECT COUNT(deleted_at), COALESCE(SUM(CASE delivery_status WHEN 'queued' THEN 1 WHEN 'sent' THEN 2 "
+            f"WHEN 'delivered' THEN 3 WHEN 'read' THEN 4 WHEN 'failed' THEN 5 ELSE 0 END), 0) FROM {TABLE_NAME} WHERE id > ?",
+            (max_id - self.SIGNATURE_WINDOW,),
+        ).fetchone()
         return f"{max_id}:{read_count}:{read_sum}:{deleted_count}:{status_score}"
 
     # can_reply: יש להודעה wamid - רק אז אפשר לצטט אותה בוואטסאפ ("השב"). reply_to: ההודעה שהודעה זו

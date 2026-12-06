@@ -84,6 +84,40 @@ def _static_asset_version(app):
 
 # מספרים שמוצגים כתגיות בסרגל הניווט: שיחות שמחכות לתשובה (למנהלת בלבד - אלה שיחות לקוחות) ולידים בסטטוס
 # הראשון ("חדש"). כשל בשאילתה לא צריך להפיל עמוד - פשוט אין תגית
+# המספרים בתגיות סרגל הניווט נשלפים רק כשהתבנית באמת מציגה אותם (base.html) - לא בכל קטע HTML שנטען ברקע
+# (פתיחת שיחה, רענון אוטומטי כל 4 שניות, כרטיס אוטומציה...). קודם כל render_template הריץ את השאילתות האלה
+class _LazyNavCount:
+    def __init__(self, counts, key):
+        self._counts = counts
+        self._key = key
+
+    def _value(self):
+        return self._counts()[self._key]
+
+    def __bool__(self):
+        return bool(self._value())
+
+    def __int__(self):
+        return int(self._value())
+
+    def __str__(self):
+        return str(self._value())
+
+    def __html__(self):
+        return str(self._value())
+
+
+def _lazy_nav_counts():
+    cache = {}
+
+    def counts():
+        if not cache:
+            cache.update(_nav_counts())
+        return cache
+
+    return {key: _LazyNavCount(counts, key) for key in ("nav_unread_chats", "nav_new_leads")}
+
+
 def _nav_counts():
     user = current_user()
     if user is None:
@@ -302,7 +336,7 @@ def create_app():
             "ROLE_ADMIN": roles.ADMIN,
             "ROLE_USER": roles.USER,
             "asset_version": _static_asset_version(app),
-            **_nav_counts(),
+            **_lazy_nav_counts(),
         }
 
     # --- PWA: מאפשר "התקנה" למסך הבית בטלפון. ה-manifest וה-service worker חייבים להיות מוגשים
