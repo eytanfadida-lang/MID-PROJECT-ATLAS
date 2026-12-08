@@ -8,6 +8,9 @@ TABLE_NAME = "customer_bot_messages"
 # בכל כניסה לעמוד השיחות. מסד בזיכרון (בדיקות) לא נשמר
 _summaries_cache = {"key": None, "rows": None}
 
+# אורך התצוגה המקדימה של ההודעה האחרונה ברשימת השיחות (ההודעה המלאה נמצאת בשיחה עצמה)
+PREVIEW_CHARS = 300
+
 # פונקציות שנקראות על כל הודעה *נכנסת* (מהלקוחה) מיד אחרי שנרשמה ביומן: (phone, body, attachment_url).
 # נרשמות באתחול האפליקציה (ראו factory.py) - כך התראות דחיפה (atlas/services/web_push.py) מקבלות כל
 # הודעה נכנסת ממקום אחד, בלי להוסיף קריאה בכל אחד מהמסלולים השונים ב-webhook (טקסט/תמונה/קולית/תגובה...).
@@ -102,15 +105,16 @@ class CustomerBotMessageRepository:
             _summaries_cache["key"], _summaries_cache["rows"] = key, copy.deepcopy(summaries)
         return summaries
 
+    # כל העמודות כאן נשלפות מהאינדקס idx_customer_bot_messages_summary בלי לקרוא את שורות ההודעות עצמן
+    # (בשרת הדיסק איטי, וקריאת כל ההודעות בכל טעינת רשימה עלתה בערך שנייה). את הטקסט של ההודעה
+    # האחרונה - שדורש קריאה של השורה - משלימה with_last_bodies, ורק לשיחות שבאמת מוצגות
     def _query_summaries(self, phone):
         rows = self.conn.execute(f"""
             SELECT phone,
                    COUNT(*) AS message_count,
                    MAX(created_at) AS last_message_at,
                    MAX(CASE WHEN direction = 'in' THEN id END) AS last_incoming_message_id,
-                   (SELECT body FROM {TABLE_NAME} m2
-                    WHERE m2.phone = m1.phone AND m2.deleted_at IS NULL
-                    ORDER BY m2.id DESC LIMIT 1) AS last_message_body,
+                   MAX(id) AS last_message_id,
                    (SELECT bot_phone_number_id FROM {TABLE_NAME} m3
                     WHERE m3.phone = m1.phone AND m3.bot_phone_number_id IS NOT NULL
                     ORDER BY m3.id DESC LIMIT 1) AS bot_phone_number_id,
@@ -126,7 +130,7 @@ class CustomerBotMessageRepository:
                 "phone": row[0],
                 "message_count": row[1],
                 "last_message_at": row[2],
-                "last_message_body": row[4],
+                "last_message_id": row[4],
                 "bot_phone_number_id": row[5],
                 # המזהה של ההודעה הנכנסת האחרונה - None אם הלקוחה מעולם לא כתבה (רק הודעות יוצאות).
                 # בשימוש לכפתור "סמן כלא נקרא", שאפשרי רק כשיש הודעה נכנסת לסמן
@@ -135,6 +139,22 @@ class CustomerBotMessageRepository:
             }
             for row in rows
         ]
+
+    # משלימה last_message_body (עד PREVIEW_CHARS תווים - לתצוגה מקדימה ולחיפוש) לשיחות שנשלחו, בשאילתה
+    # אחת לפי מזהה. מחזירה את אותה רשימה
+    def with_last_bodies(self, conversations):
+        missing = [c for c in conversations if "last_message_body" not in c]
+        ids = list({c["last_message_id"] for c in missing if c.get("last_message_id") is not None})
+        bodies = {}
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            bodies.update(self.conn.execute(
+                f"SELECT id, substr(body, 1, {PREVIEW_CHARS}) FROM {TABLE_NAME} WHERE id IN ({','.join('?' * len(chunk))})",
+                chunk,
+            ).fetchall())
+        for conversation in missing:
+            conversation["last_message_body"] = bodies.get(conversation.get("last_message_id"), "")
+        return conversations
 
     # קוראת לשיחה - נקראת כשהמנהלת פותחת אותה (ראו bot_conversations.view_conversation).
     # upsert ידני (לא ON CONFLICT) כדי להישאר תואם לגרסאות sqlite ישנות שכבר בשימוש בפרויקט.

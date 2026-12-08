@@ -77,6 +77,16 @@ class CustomerBotMessageDB:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_customer_bot_messages_phone_id ON customer_bot_messages(phone, id)"
         )
+        # סיכום השיחות (get_conversation_summaries) נשלף כולו מהאינדקס הזה, בלי לקרוא את שורות ההודעות
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_customer_bot_messages_summary ON customer_bot_messages"
+            "(phone, deleted_at, created_at, direction)"
+        )
+        # ובאיזה מהמספרים שלנו התנהלה כל שיחה (ההודעה האחרונה שיש לה מספר) - גם כן מהאינדקס בלבד
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_customer_bot_messages_phone_number ON customer_bot_messages"
+            "(phone, id, bot_phone_number_id)"
+        )
 
     def close(self):
         self.conn.close()

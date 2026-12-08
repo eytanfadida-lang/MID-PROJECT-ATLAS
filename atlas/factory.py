@@ -189,7 +189,7 @@ def _dashboard_data(repos, is_admin, username="", days=30):
     if is_admin:
         unread = [c for c in repos.customer_bot_messages.get_conversation_summaries() if c["unread"]]
         waiting_count = len(unread)
-        for conversation in unread[:5]:
+        for conversation in repos.customer_bot_messages.with_last_bodies(unread[:5]):
             member = repos.arbox_member_cache.get_by_phone(conversation["phone"])
             name = f"{member['first_name']} {member['last_name']}".strip() if member else ""
             waiting.append({**conversation, "full_name": name or None})

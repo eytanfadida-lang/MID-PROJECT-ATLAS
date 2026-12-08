@@ -56,9 +56,9 @@ def results():
                 customers.append(record)
 
         if is_admin:
-            conversations = _with_names(
+            conversations = repos.customer_bot_messages.with_last_bodies(_with_names(
                 _with_number_labels(repos.customer_bot_messages.get_conversation_summaries(), repos), repos
-            )
+            ))
             chats = [c for c in conversations if _matches(query, digits, c.get("full_name"), c["phone"], c.get("last_message_body"))]
 
     totals = {"leads": len(leads), "customers": len(customers), "chats": len(chats)}

@@ -90,6 +90,19 @@ class LinkedWhatsAppRepositoryTests(unittest.TestCase):
         self.repo.touch_gateway()
         self.assertTrue(self.repo.is_gateway_online())
 
+    def test_gateway_heartbeat_is_written_only_when_stale(self):
+        from atlas.data.repositories.linked_whatsapp_repository import TOUCH_GATEWAY_EVERY_SECONDS
+
+        recent = (datetime.datetime.now() - datetime.timedelta(seconds=TOUCH_GATEWAY_EVERY_SECONDS - 5)).isoformat(timespec="seconds")
+        self.repo.touch_gateway()
+        self.conn.execute("UPDATE linked_whatsapp_gateway SET seen_at = ?", (recent,))
+        self.repo.touch_gateway()
+        self.assertEqual(self.conn.execute("SELECT seen_at FROM linked_whatsapp_gateway").fetchone()[0], recent)
+        stale = (datetime.datetime.now() - datetime.timedelta(seconds=TOUCH_GATEWAY_EVERY_SECONDS + 1)).isoformat(timespec="seconds")
+        self.conn.execute("UPDATE linked_whatsapp_gateway SET seen_at = ?", (stale,))
+        self.repo.touch_gateway()
+        self.assertNotEqual(self.conn.execute("SELECT seen_at FROM linked_whatsapp_gateway").fetchone()[0], stale)
+
     def test_rename_and_delete(self):
         account_id = self.repo.create("a")
         self.repo.rename(account_id, "b")
@@ -199,7 +212,7 @@ class ConversationSummaryCacheTests(unittest.TestCase):
         self.repo = CustomerBotMessageRepository(self.conn)
 
     def _summary(self):
-        return {c["phone"]: c for c in self.repo.get_conversation_summaries()}
+        return {c["phone"]: c for c in self.repo.with_last_bodies(self.repo.get_conversation_summaries())}
 
     def test_cache_follows_new_messages_reads_edits_and_deletes(self):
         first = self.repo.log("0501111111", "in", "שלום")

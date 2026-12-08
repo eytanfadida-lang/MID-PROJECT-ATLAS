@@ -8,6 +8,9 @@ DESIRED = ("connect", "disconnect", "delete")
 
 # התהליך נחשב "לא פועל" אם לא פנה לאפליקציה כל כך הרבה שניות (הוא פונה כל ~3 שניות)
 GATEWAY_ONLINE_WITHIN_SECONDS = 30
+# התהליך פונה כל 1-3 שניות, וכל כתיבה למסד נועלת אותו לרגע (בשרת זה איטי, ובקשות אחרות מחכות) - לכן
+# "נראה לאחרונה" נכתב מחדש רק כשהוא ישן מזה. עדיין הרבה מתחת ל-GATEWAY_ONLINE_WITHIN_SECONDS
+TOUCH_GATEWAY_EVERY_SECONDS = 10
 # הודעה שנתקעה "בשליחה" כל כך הרבה שניות נחשבת כושלת (ראו take_pending)
 STALE_SENDING_SECONDS = 90
 # קצב הפנייה של התהליך לאפליקציה: מהר (שנייה) כשיש פעילות עכשיו, איטי (3 שניות) כשהכל שקט - כדי לא להעמיס
@@ -301,6 +304,9 @@ class LinkedWhatsAppRepository:
 
     # --- דופק של התהליך ---
     def touch_gateway(self):
+        age = self.gateway_seconds_since_seen()
+        if age is not None and 0 <= age < TOUCH_GATEWAY_EVERY_SECONDS:
+            return
         now = _now()
         cursor = self.conn.execute("UPDATE linked_whatsapp_gateway SET seen_at = ? WHERE id = 1", (now,))
         if cursor.rowcount == 0:

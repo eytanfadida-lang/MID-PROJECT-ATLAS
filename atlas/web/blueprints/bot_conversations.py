@@ -98,6 +98,7 @@ def _list_context(conversations, repos):
         truncated = True
     if not q:
         _with_names(shown, repos)
+    repos.customer_bot_messages.with_last_bodies(shown)
     return dict(
         # nav_unread_chats: התגית בסרגל הניווט - אותו מספר שכבר חושב כאן (חוסך שאילתה נוספת על כל ההודעות)
         conversations=shown, total_count=total, unread_count=unread, nav_unread_chats=unread, list_truncated=truncated,
