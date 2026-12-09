@@ -10034,3 +10034,45 @@ body.dark .chat-quote-out strong {
     border: none;
     background: #fff;
 }
+
+/* מעבר מהיר בין מסכים (softnav.js): פס התקדמות דק בראש המסך בזמן שהדף הבא נטען, והתוכן הנוכחי מתעמעם
+   קלות רק אם זה לוקח יותר מרגע - כך מעבר מהיר לא "מהבהב" */
+body.softnav-loading::before {
+    content: "";
+    position: fixed;
+    top: env(safe-area-inset-top, 0);
+    right: 0;
+    height: 3px;
+    width: 100%;
+    z-index: 10000;
+    background: linear-gradient(90deg, transparent, #22c55e, #8b5cf6, transparent);
+    background-size: 200% 100%;
+    animation: softnav-progress 0.9s linear infinite;
+    pointer-events: none;
+}
+body.softnav-loading #main {
+    opacity: 0.55;
+    transition: opacity 0.15s ease 0.25s;
+}
+@keyframes softnav-progress {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+    body.softnav-loading::before { animation: none; background: #8b5cf6; }
+}
+
+/* "הצגת הודעות קודמות" בראש שיחה ארוכה - נטענות גם לבד כשגוללים עד למעלה */
+.chat-load-older {
+    display: block;
+    margin: 4px auto 10px;
+    padding: 6px 14px;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 999px;
+    background: var(--surface, #fff);
+    color: var(--text-muted, #64748b);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+.chat-load-older:disabled { opacity: 0.7; cursor: default; }

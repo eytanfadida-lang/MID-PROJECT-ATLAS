@@ -47,6 +47,9 @@
             {% endif %}
         </div>
         <div class="chat-thread">
+            {% if older_count %}
+            <button type="button" class="chat-load-older" data-key="older">הצגת {{ older_count }} הודעות קודמות</button>
+            {% endif %}
             {% set day = namespace(last='') %}
             {% for m in messages %}
             {% set this_day = (m.created_at | format_lead_datetime)[-10:] %}

@@ -315,8 +315,17 @@ def _customer_info(repos, phone):
     return info
 
 
+# כמה הודעות אחרונות מוצגות כשפותחים שיחה. שיחה ארוכה שלמה "נתקעה" בטלפון בזמן הפתיחה (הדפדפן מסדר את כל
+# הבועות בבת אחת); ההודעות הקודמות נטענות בגלילה למעלה / בכפתור (full=1 - ראו loadOlder ב-index.html)
+THREAD_INITIAL_MESSAGES = 40
+
+
 # הקשר התבנית של פאנל השיחה הפתוחה (כותרת, הודעות, שדה תשובה) - משותף לעמוד המלא ולקטע (fragment)
 def _thread_context(repos, phone, messages, active_conversation):
+    older_count = 0
+    if request.args.get("full") != "1" and len(messages) > THREAD_INITIAL_MESSAGES:
+        older_count = len(messages) - THREAD_INITIAL_MESSAGES
+        messages = messages[-THREAD_INITIAL_MESSAGES:]
     latest_number_id = repos.customer_bot_messages.get_latest_bot_phone_number_id(phone)
     active_bot_label = linked_whatsapp.label_for(repos, latest_number_id) or whatsapp_bot.describe_phone_number_id(latest_number_id)
     # שיחה דרך חשבון מקושר שלא מחובר כרגע - התבנית מציגה אזהרה במקום שדה כתיבה פעיל
@@ -329,7 +338,7 @@ def _thread_context(repos, phone, messages, active_conversation):
         elif active_linked["status"] != "connected":
             linked_unavailable = "החשבון שדרכו התנהלה השיחה לא מחובר כרגע. אפשר לחבר אותו מחדש בעמוד האינטגרציות."
     return dict(
-        active_phone=phone, messages=messages, active_bot_label=active_bot_label,
+        active_phone=phone, messages=messages, older_count=older_count, active_bot_label=active_bot_label,
         active_conversation=active_conversation, linked_unavailable=linked_unavailable,
         customer=_customer_info(repos, phone),
     )

@@ -220,6 +220,15 @@
     var lastThreadHtml = thread ? thread.innerHTML : null;
     // בועות של הודעות שנשלחות/נכשלו ועוד לא אושרו ע"י השרת - מוצמדות מחדש אחרי כל רענון של השיחה
     var pendingBubbles = [];
+    // השיחה הפתוחה מציגה את כל ההודעות (אחרי "הצגת הודעות קודמות") - אז גם הרענון והתשובה לשליחה מבקשים
+    // את כולן, אחרת הרענון הבא היה מוריד את ההודעות הקודמות ומקפיץ את הגלילה
+    var fullThread = false;
+    function withFull(href) {
+        if (!fullThread) return href;
+        var u = new URL(href, window.location.href);
+        u.searchParams.set('full', '1');
+        return u.toString();
+    }
     var active = document.querySelector('.chat-list-item.active');
     if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
 
@@ -308,7 +317,7 @@
             el.classList.remove('chat-bubble-failed');
             status.textContent = 'שולח…';
             var sentTo = form.action;
-            fetch(sentTo, {
+            fetch(withFull(sentTo), {
                 method: 'POST',
                 body: data,
                 credentials: 'same-origin',
@@ -444,6 +453,7 @@
         var q = search ? search.value.trim() : '';
         if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
         if (showAll) url.searchParams.set('all', '1');
+        if (fullThread) url.searchParams.set('full', '1');
         url.searchParams.set('visible', document.visibilityState === 'visible' ? '1' : '0');
         return fetch(url.toString(), { credentials: 'same-origin' }).then(function (r) {
             if (!r.ok) throw new Error('bad status');
@@ -581,11 +591,47 @@
     threadWrap.addEventListener('scroll', function (e) {
         var t = e.target;
         if (!t.classList || !t.classList.contains('chat-thread')) return;
+        if (t.scrollTop < 200 && t.querySelector('.chat-load-older')) loadOlder();
         var was = stick;
         stick = t.scrollHeight - t.scrollTop - t.clientHeight < 60;
         if (stick) unseenNew = 0;
         if (was !== stick) updateJump();
     }, true);
+    // ההודעות הקודמות של השיחה הפתוחה (השרת שולח בהתחלה רק את האחרונות - THREAD_INITIAL_MESSAGES). נוספות
+    // מעל, והגלילה נשארת על אותה הודעה שהייתה מול העיניים
+    var olderLoading = null;
+    function loadOlder() {
+        if (olderLoading) return olderLoading;
+        var t = currentThread();
+        if (!t || !t.querySelector('.chat-load-older')) return Promise.resolve();
+        var btn = t.querySelector('.chat-load-older');
+        btn.disabled = true;
+        btn.textContent = 'טוען…';
+        var u = new URL(window.location.href);
+        u.searchParams.set('fragment', '1');
+        u.searchParams.set('full', '1');
+        var seq = openSeq;
+        olderLoading = fetch(u.toString(), { credentials: 'same-origin' }).then(function (r) {
+            if (!r.ok) throw new Error('bad status');
+            return r.text();
+        }).then(function (html) {
+            var cur = currentThread();
+            if (seq !== openSeq || cur !== t) return;  // בינתיים נפתחה שיחה אחרת
+            var tpl = document.createElement('template');
+            tpl.innerHTML = html;
+            var fresh = tpl.content.querySelector('.chat-thread');
+            if (!fresh) throw new Error('not a conversation');
+            fullThread = true;
+            lastThreadHtml = fresh.innerHTML;
+            var fromBottom = t.scrollHeight - t.scrollTop;
+            patchThread(t, fresh);
+            t.scrollTop = t.scrollHeight - fromBottom;
+        }).catch(function () {
+            var b = t.querySelector('.chat-load-older');
+            if (b) { b.disabled = false; b.textContent = 'הצגת הודעות קודמות'; }
+        }).then(function () { olderLoading = null; });
+        return olderLoading;
+    }
     function keepEndOnLoad(e) {
         if (stick && e.target && /^(IMG|VIDEO)$/.test(e.target.tagName)) scrollToEnd();
     }
@@ -648,14 +694,21 @@
         var replyBtn = e.target.closest('.chat-msg-reply');
         if (replyBtn) { e.preventDefault(); startReply(replyBtn.closest('.chat-bubble')); return; }
         if (e.target.closest('#chat-reply-cancel')) { clearReply(); return; }
+        if (e.target.closest('.chat-load-older')) { loadOlder(); return; }
         var quote = e.target.closest('.chat-quote[data-quote-id]');
         if (quote) {
-            var target = bubbleById(quote.dataset.quoteId);
-            if (!target) return;
-            target.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            target.classList.remove('chat-bubble-flash');
-            void target.offsetWidth;
-            target.classList.add('chat-bubble-flash');
+            var quoteId = quote.dataset.quoteId;
+            var flash = function () {
+                var target = bubbleById(quoteId);
+                if (!target) return;
+                target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                target.classList.remove('chat-bubble-flash');
+                void target.offsetWidth;
+                target.classList.add('chat-bubble-flash');
+            };
+            // ההודעה המצוטטת ישנה ועוד לא נטענה - טוענים את הקודמות ואז קופצים אליה
+            if (!bubbleById(quoteId) && threadWrap.querySelector('.chat-load-older')) loadOlder().then(flash);
+            else flash();
             return;
         }
         var jump = e.target.closest('.chat-jump');
@@ -909,10 +962,12 @@
             return r.text().then(function (html) { return { html: html, signature: signature }; });
         }).then(function (res) {
             if (seq !== openSeq) return;  // נלחצה שיחה אחרת בינתיים
-            var probe = document.createElement('div');
-            probe.innerHTML = res.html;
-            if (!probe.querySelector('.chat-thread')) throw new Error('not a conversation');
-            threadWrap.innerHTML = res.html;
+            // פענוח אחד בלבד של ה-HTML (קודם פוענח פעמיים - פעם לבדיקה ופעם להצגה)
+            var tpl = document.createElement('template');
+            tpl.innerHTML = res.html;
+            if (!tpl.content.querySelector('.chat-thread')) throw new Error('not a conversation');
+            threadWrap.replaceChildren(tpl.content);
+            fullThread = false;
             resetThreadState();
             setView('thread');
             // היסטוריה: רק המעבר מהרשימה לשיחה נוסף כרשומה חדשה; מעבר משיחה לשיחה מחליף את הנוכחית. אחרת כל
@@ -923,8 +978,9 @@
             }
             if (res.signature) lastSignature = res.signature;
             highlightActive(target.pathname);
+            // בטלפון הרשימה מוסתרת מאחורי השיחה - גלילה אליה רק מכריחה את הדפדפן לסדר את כל הרשימה לשווא
             var activeItem = itemsEl.querySelector('.chat-list-item.active');
-            if (activeItem && activeItem.scrollIntoView) activeItem.scrollIntoView({ block: 'nearest' });
+            if (activeItem && activeItem.scrollIntoView && !listHidden()) activeItem.scrollIntoView({ block: 'nearest' });
         }).catch(function () {
             if (seq === openSeq) window.location.href = target.href;
         });
@@ -932,6 +988,7 @@
     function showList(push) {
         openSeq++;
         threadWrap.innerHTML = '<div class="chat-app-empty">בחר/י שיחה מהרשימה</div>';
+        fullThread = false;
         resetThreadState();
         setView('list');
         fitList();

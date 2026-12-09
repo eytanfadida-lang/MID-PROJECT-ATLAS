@@ -18,6 +18,8 @@
     <title>{% block page_title %}מנהל תורים{% endblock %}</title>
     <link rel="preload" href="{{ url_for('static', filename='fonts/assistant-hebrew.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=asset_version) }}">
+    {# חייב לרוץ לפני כל סקריפט אחר בדף - ראו ההסבר בראש הקובץ #}
+    <script src="{{ url_for('static', filename='softnav.js', v=asset_version) }}"></script>
 </head>
 {% set ep = request.endpoint %}
 <body class="{{ 'page-leads-list' if ep == 'leads.list_leads' else ('page-chat-list' if ep == 'bot_conversations.list_conversations' else ('page-chat-thread' if ep == 'bot_conversations.view_conversation' else ('page-dashboard' if ep == 'index' else ''))) }}">
@@ -270,11 +272,12 @@
             });
         }
         document.addEventListener('DOMContentLoaded', function () { link(document); });
+        document.addEventListener('softnav:load', function () { link(document.getElementById('main') || document); });
     })();
 
     // הודעות הצלחה/שגיאה (flash) נעלמות אוטומטית אחרי 3 שניות
     (function () {
-        document.addEventListener('DOMContentLoaded', function () {
+        function hideFlashes() {
             document.querySelectorAll('.flash').forEach(function (flashEl) {
                 setTimeout(function () {
                     flashEl.classList.add('flash-hide');
@@ -283,7 +286,9 @@
                     }, { once: true });
                 }, 3000);
             });
-        });
+        }
+        document.addEventListener('DOMContentLoaded', hideFlashes);
+        document.addEventListener('softnav:load', hideFlashes);
     })();
 
     // גיליון "עוד" בסרגל התחתון (מובייל): נפתח בלחיצה, נסגר בלחיצה על הרקע/Escape/קישור
@@ -312,14 +317,14 @@
         document.addEventListener('DOMContentLoaded', function () {
             var back = document.getElementById('topbar-back');
             if (!back) return;
-            var depth = location.pathname.split('/').filter(Boolean).length;
-            if (depth > 1) {
-                back.hidden = false;
-                back.addEventListener('click', function (e) {
-                    e.preventDefault();
-                    if (history.length > 1) history.back(); else location.href = '/';
-                });
-            }
+            function update() { back.hidden = location.pathname.split('/').filter(Boolean).length <= 1; }
+            update();
+            back.addEventListener('click', function (e) {
+                e.preventDefault();
+                if (history.length > 1) history.back(); else location.href = '/';
+            });
+            // אחרי מעבר מהיר בין מסכים (softnav.js)
+            document.addEventListener('softnav:load', update);
         });
     })();
 
