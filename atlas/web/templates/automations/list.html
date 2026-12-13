@@ -84,8 +84,14 @@
                         ליד אבוד לפני {{ tc.days_since }} ימים (Arbox), {{ tc.time_of_day }}
                     {% elif tc.audience_source == 'arbox_converted_leads' %}
                         ליד הומר לפני {{ tc.days_since }} ימים (Arbox), {{ tc.time_of_day }}
-                    {% elif tc.audience_source == 'arbox_trial_no_show' %}
-                        לא הגיעה לניסיון, חלון {{ tc.window_days }} ימים (Arbox), {{ tc.time_of_day }}
+                    {% elif tc.audience_source in ('arbox_trial_no_show', 'arbox_trial_not_returned') %}
+                        {{ 'לא הגיעה לניסיון' if tc.audience_source == 'arbox_trial_no_show' else 'הגיעה לניסיון ולא המשיכה' }}, חלון {{ tc.window_days }} ימים (Arbox) -
+                        {% if tc.schedule_type == 'weekly' %}
+                            {% set wdays = tc.weekdays if tc.weekdays else [tc.get('weekday', 0)] %}
+                            שבועי ({% for d in wdays %}{{ weekday_labels[d] if weekday_labels is defined else d }}{{ ', ' if not loop.last }}{% endfor %}), {{ tc.time_of_day }}
+                        {% else %}
+                            {{ 'יומי' if tc.schedule_type == 'daily' else tc.schedule_type }}, {{ tc.time_of_day }}
+                        {% endif %}
                     {% elif tc.audience_source == 'arbox_attendance_milestone' %}
                         מילסטון כל {{ tc.milestone_interval }} כניסות (Arbox), {{ tc.time_of_day }}
                     {% else %}

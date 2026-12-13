@@ -6,6 +6,14 @@ import json
 # גם לפעולות מיידיות וגם מושהות - ראו automation_db.py) ו-automation_executions (יומן ביקורת
 # קבוע). הלוגיקה עצמה (fire_trigger/process_due_action) נמצאת ב-atlas/automations/engine.py -
 # המחלקה הזו רק DB access
+def _template_name_of(action_config_json):
+    try:
+        config = json.loads(action_config_json or "{}")
+    except (ValueError, TypeError):
+        return None
+    return config.get("template_name") if config.get("mode") == "template" else None
+
+
 class AutomationRepository:
     def __init__(self, conn):
         self.conn = conn
@@ -237,6 +245,27 @@ class AutomationRepository:
         ).fetchone()
         return row is not None
 
+    # הטלפונים שקיבלו בהצלחה את תבנית הוואטסאפ הזו מכל אוטומציה/קמפיין בטווח הימים האחרון - כדי
+    # שאוטומציה חדשה לא תשלח שוב את אותה הודעה בדיוק למי שכבר קיבלה אותה מקמפיין ידני קודם
+    def phones_sent_template_since(self, template_name, since_days):
+        cutoff = (datetime.datetime.now() - datetime.timedelta(days=since_days)).isoformat(timespec="seconds")
+        automation_ids = [
+            row[0] for row in self.conn.execute(
+                "SELECT automation_id, action_config FROM automation_steps WHERE action_type = 'send_whatsapp_message'"
+            ).fetchall()
+            if _template_name_of(row[1]) == template_name
+        ]
+        if not automation_ids:
+            return set()
+        placeholders = ",".join("?" * len(automation_ids))
+        return {
+            row[0] for row in self.conn.execute(
+                f"SELECT DISTINCT target_phone FROM automation_executions WHERE status = 'success' "
+                f"AND created_at >= ? AND automation_id IN ({placeholders})",
+                (cutoff, *automation_ids),
+            ).fetchall()
+        }
+
     # --- קריאה/עריכה לממשק הניהול (עמוד "אוטומציות") ---
 
     def get_all(self, tenant_id=1):
@@ -266,7 +295,8 @@ class AutomationRepository:
                 and trigger_config.get("audience_source") not in (
                     "arbox_birthday", "arbox_membership_expiring", "arbox_expiring_sessions",
                     "arbox_active_members", "arbox_trial_reminder", "arbox_churned", "arbox_lost_leads",
-                    "arbox_converted_leads", "arbox_trial_no_show", "arbox_attendance_milestone",
+                    "arbox_converted_leads", "arbox_trial_no_show", "arbox_trial_not_returned",
+                    "arbox_attendance_milestone",
                 )
             )
             expected_recipient_count = None

@@ -67,6 +67,7 @@ _REMINDER_AUDIENCE_SOURCES = (
 )
 _RETENTION_AUDIENCE_SOURCES = (
     "arbox_churned", "arbox_lost_leads", "arbox_converted_leads", "arbox_trial_no_show",
+    "arbox_trial_not_returned",
 )
 
 
@@ -268,28 +269,34 @@ def _parse_schedule_form(form):
             "locations": form.getlist("locations"),
         }, None
 
-    # "מתעניינות שלא הגיעו לשיעור ניסיון (Arbox)" - גם היא תמיד תזמון יומי, אבל בניגוד
-    # לכל האוטומציות הדינמיות למעלה (שבודקות "בדיוק יום X אחורה"), כאן יש חלון רחב
-    # (window_days, ברירת מחדל 90) כי "לא הגיעה" יכול "להיתקע" בלי להיפתר מעצמו ביום
-    # ספציפי - ולכן גם resend_cooldown_days כמו ב-arbox_expiring_sessions, כדי לא לשלוח
-    # שוב בכל הרצה לאותה מתעניינת (ראו _resolve_trial_no_show_recipients ב-engine.py)
-    if form.get("audience_source") == "arbox_trial_no_show":
-        time_of_day = form.get("time_of_day", "").strip() or "09:00"
-        try:
-            window_days = int(form.get("window_days", "90"))
-        except ValueError:
-            window_days = 90
-        window_days = min(max(window_days, 1), 365)
-        try:
-            resend_cooldown_days = int(form.get("resend_cooldown_days", "90"))
-        except ValueError:
-            resend_cooldown_days = 90
-        resend_cooldown_days = min(max(resend_cooldown_days, 1), 365)
-        return {
-            "schedule_type": "daily", "time_of_day": time_of_day,
-            "audience_source": "arbox_trial_no_show",
-            "window_days": window_days, "resend_cooldown_days": resend_cooldown_days,
-        }, None
+    # שני הקהלים של אימוני ניסיון (Arbox): "נרשמו ולא הגיעו" ו"הגיעו ולא המשיכו". תזמון רגיל לבחירה
+    # (למשל שבועי, ראשון 9:00), וחלון רחב אחורה (window_days) - "לא הגיעה" הוא מצב שנשאר, לא יום מסוים.
+    # min_days_ago: כמה ימים לפחות עברו מהניסיון (ב"הגיעו ולא המשיכו" - זמן להחליט לפני שפונים).
+    # resend_cooldown_days: לא שולחים שוב לאותה מתעניינת (גם אם קיבלה את אותה תבנית מקמפיין אחר).
+    # ראו _resolve_trial_no_show_recipients / _resolve_trial_not_returned_recipients ב-engine.py
+    if form.get("audience_source") in ("arbox_trial_no_show", "arbox_trial_not_returned"):
+        audience_source = form.get("audience_source")
+        defaults = {"arbox_trial_no_show": (90, 1), "arbox_trial_not_returned": (30, 7)}[audience_source]
+        trigger_config, error = _parse_generic_schedule(form)
+        if error:
+            return None, error
+
+        def bounded(name, default, low, high):
+            try:
+                value = int(form.get(name, default))
+            except (TypeError, ValueError):
+                value = default
+            return min(max(value, low), high)
+
+        trigger_config.update({
+            "audience_source": audience_source,
+            "window_days": bounded("window_days", defaults[0], 1, 365),
+            "min_days_ago": bounded("min_days_ago", defaults[1], 1, 90),
+            "resend_cooldown_days": bounded("resend_cooldown_days", 90, 1, 365),
+        })
+        if trigger_config["min_days_ago"] >= trigger_config["window_days"]:
+            return None, "מספר הימים המינימלי מאז הניסיון חייב להיות קטן מהחלון."
+        return trigger_config, None
 
     # "ברכת מילסטון על נוכחות (Arbox)" - גם תמיד תזמון יומי (בודקים כל יום מי הגיעה
     # **אתמול** לשיעור עגול - ראו _resolve_attendance_milestone_recipients). הספירה

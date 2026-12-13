@@ -50,6 +50,13 @@ class ArboxVisitCacheRepository:
         self.conn.commit()
         return cursor.rowcount
 
+    # התאריך האחרון שבו כל טלפון הגיע בפועל לשיעור (check-in), לכל הטלפונים בבת אחת - לבדיקה "חזרה
+    # מאז?" באוטומציות של אימוני ניסיון (ראו _resolve_trial_*_recipients ב-engine.py)
+    def last_check_in_by_phone(self):
+        return dict(self.conn.execute(
+            f"SELECT phone, MAX(visit_date) FROM {TABLE_NAME} WHERE check_in = 'Yes' GROUP BY phone"
+        ).fetchall())
+
     # הביקורים האחרונים של טלפון נתון, החדש ביותר קודם - לפאנל בתוסף
     def get_recent_by_phone(self, phone, limit=10):
         rows = self.conn.execute(

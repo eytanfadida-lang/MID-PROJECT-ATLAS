@@ -330,6 +330,7 @@ class AutomationDB:
             conn, "אימון ניסיון - הגיעו ולא נרשמו - 2.12.26", ".winback_trial_came_2dec_recipients.json",
             "trial_no_show_winback", "2026-12-02T18:00",
         )
+        self._seed_trial_followup_automations(conn)
         self._apply_blacklist_additions(conn)
         self._migrate_upgrade360_automations_to_templates(conn)
         return conn
@@ -756,6 +757,43 @@ class AutomationDB:
             "action_config) VALUES (?, 1, 0, 'send_whatsapp_message', ?)",
             (automation_id, json.dumps(_VIP_ROLLER_TRIAL_ACTION_CONFIG, ensure_ascii=False)),
         )
+        conn.commit()
+
+    # 11.12.26 (לבקשת המשתמש): שתי אוטומציות קבועות לאימוני ניסיון, כל יום ראשון ב-9:00, עם התבניות
+    # המאושרות שכבר נשלחו בקמפיינים הידניים של 2.12 - "לא הגיעו" (trial_no_show_invite) ו"הגיעו ולא
+    # המשיכו" (trial_no_show_winback). הקהל נשלף חי מ-Arbox בכל הרצה (ראו _resolve_trial_no_show_recipients
+    # ו-_resolve_trial_not_returned_recipients ב-engine.py); מי שכבר קיבלה את אותה תבנית ב-90 הימים
+    # האחרונים (כולל בקמפיינים של 2.12) לא מקבלת שוב. נזרעות פעם אחת לפי השם
+    @staticmethod
+    def _seed_trial_followup_automations(conn):
+        import datetime
+
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        for name, audience_source, min_days_ago, template_name in (
+            ("אימון ניסיון - לא הגיעו (שבועי)", "arbox_trial_no_show", 1, "trial_no_show_invite"),
+            ("אימון ניסיון - הגיעו ולא המשיכו (שבועי)", "arbox_trial_not_returned", 7, "trial_no_show_winback"),
+        ):
+            if conn.execute("SELECT 1 FROM automations WHERE name = ?", (name,)).fetchone():
+                continue
+            trigger_config = {
+                "schedule_type": "weekly", "time_of_day": "09:00", "weekdays": [6],  # 6 = יום ראשון
+                "audience_source": audience_source, "window_days": 30, "min_days_ago": min_days_ago,
+                "resend_cooldown_days": 90,
+            }
+            action_config = {
+                "mode": "template", "template_name": template_name, "template_language": "he",
+                "param_templates": ["{first_name}"],
+            }
+            cursor = conn.execute(
+                "INSERT INTO automations (tenant_id, name, trigger_type, trigger_config, enabled, "
+                "created_at, updated_at) VALUES (1, ?, 'scheduled', ?, 1, ?, ?)",
+                (name, json.dumps(trigger_config, ensure_ascii=False), now, now),
+            )
+            conn.execute(
+                "INSERT INTO automation_steps (automation_id, step_order, delay_minutes, action_type, "
+                "action_config) VALUES (?, 1, 0, 'send_whatsapp_message', ?)",
+                (cursor.lastrowid, json.dumps(action_config, ensure_ascii=False)),
+            )
         conn.commit()
 
     # זורעת פעם אחת את אוטומציית "לא הגיעו לשיעור ניסיון" (ראו _TRIAL_NO_SHOW_ACTION_CONFIG

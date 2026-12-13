@@ -716,53 +716,114 @@ def _resolve_converted_leads_recipients(repos, automation, now):
     return recipients, None
 
 
-# מתעניינות שנרשמו לשיעור ניסיון, לא הגיעו בפועל (check_in="No", שדה נפרד מ-status - מאומת
-# מול payload אמיתי) ולא הומרו ללקוחות (status != "Converted to Member") - מציעה לתאם מועד
-# חדש. בניגוד לשאר הקהלים הדינמיים למעלה (שבודקים "בדיוק יום X ימים אחורה"), כאן יש חלון
-# רחב (window_days, ברירת מחדל 90) כי "לא הגיעה" הוא מצב שיכול "להיתקע" ולא להיפתר מעצמו
-# ביום ספציפי - בלי cooldown מפורש (resend_cooldown_days, כמו ב-_resolve_expiring_sessions_
-# recipients) היינו שולחים לאותה מתעניינת שוב בכל הרצה. דה-דופליקציה: יכולות להיות כמה
-# רשומות ניסיון לאותו טלפון בחלון - שומרים רק את האחרונה מביניהן
-def _resolve_trial_no_show_recipients(repos, automation, now):
-    trigger_config = automation["trigger_config"]
+# אימוני הניסיון של החלון (window_days אחורה, עד min_days_ago ימים לפני היום) - רק כאלה שכבר התקיימו
+# (שיעור של היום/מחר עוד מסומן check_in="No" כי טרם התקיים - בלי הסינון הזה מתעניינת הייתה מקבלת "לא
+# הגעת" לפני השיעור). מחזירה (rows, error)
+def _past_trial_rows(trigger_config, now, default_window, default_min_days):
     api_key = arbox_client.load_arbox_api_key()
     if not api_key:
-        return [], "שגיאה טכנית בגישה ל-Arbox (אין מפתח API)"
-
-    window_days = trigger_config.get("window_days", 90)
-    cooldown_days = trigger_config.get("resend_cooldown_days", 90)
+        return None, "שגיאה טכנית בגישה ל-Arbox (אין מפתח API)"
+    window_days = int(trigger_config.get("window_days", default_window))
+    min_days_ago = max(int(trigger_config.get("min_days_ago", default_min_days)), 1)
     today = time_utils.utc_now_to_israel(now).date()
-    from_date = (today - datetime.timedelta(days=window_days)).isoformat()
-    to_date = today.isoformat()
+    from_date = today - datetime.timedelta(days=window_days)
+    to_date = today - datetime.timedelta(days=min_days_ago)
+    if to_date < from_date:
+        return [], None
     try:
-        rows = arbox_client.fetch_arbox_trial_classes_range(api_key, from_date, to_date)
+        rows = arbox_client.fetch_arbox_trial_classes_range(api_key, from_date.isoformat(), to_date.isoformat())
     except Exception as exc:
-        return [], f"שליפת שיעורי ניסיון מ-Arbox נכשלה: {exc}"
+        return None, f"שליפת שיעורי ניסיון מ-Arbox נכשלה: {exc}"
+    result = []
+    for row in rows:
+        phone = normalize_phone(row.get("phone"))
+        if phone and (row.get("date") or "") <= to_date.isoformat():
+            result.append({**row, "_phone": phone})
+    return result, None
+
+
+def _trial_recipient(phone, row):
+    full_name = row.get("full_name") or row.get("first_name") or ""
+    first_name = row.get("first_name") or (full_name.split(maxsplit=1)[0] if full_name else "")
+    return {
+        "phone": phone,
+        "full_name": full_name,
+        "first_name": first_name,
+        "class_name": row.get("class_name") or "",
+        "date": row.get("date") or "",
+        "location_name": row.get("location_name") or "",
+    }
+
+
+# מי שכבר קיבלה בהצלחה את התבנית של האוטומציה (מכל אוטומציה/קמפיין) בתקופת ה-cooldown - לא שולחים שוב
+def _already_sent_phones(repos, automation, cooldown_days):
+    template_name = None
+    for step in repos.automations.get_steps(automation["id"]):
+        config = step.get("action_config") or {}
+        if config.get("mode") == "template" and config.get("template_name"):
+            template_name = config["template_name"]
+            break
+    return repos.automations.phones_sent_template_since(template_name, cooldown_days) if template_name else set()
+
+
+# "נרשמו לניסיון ולא הגיעו": לא הגיעה לאף אחד מאימוני הניסיון שלה בחלון, לא הפכה למנויה, ולא הגיעה לשום
+# שיעור מאז הניסיון שפספסה (לפי היסטוריית ההגעה שמסונכרנת מ-Arbox - arbox_visit_cache)
+def _resolve_trial_no_show_recipients(repos, automation, now):
+    trigger_config = automation["trigger_config"]
+    rows, error = _past_trial_rows(trigger_config, now, default_window=90, default_min_days=1)
+    if error:
+        return [], error
+    cooldown_days = trigger_config.get("resend_cooldown_days", 90)
 
     by_phone = {}
     for row in rows:
-        if row.get("check_in") != "No" or row.get("status") == "Converted to Member":
-            continue
-        phone = normalize_phone(row.get("phone"))
-        if not phone:
-            continue
-        if phone not in by_phone or (row.get("date") or "") > (by_phone[phone].get("date") or ""):
-            by_phone[phone] = row
+        by_phone.setdefault(row["_phone"], []).append(row)
+    last_check_in = repos.arbox_visit_cache.last_check_in_by_phone()
+    already_sent = _already_sent_phones(repos, automation, cooldown_days)
 
     recipients = []
-    for phone, row in by_phone.items():
-        if repos.automations.has_recent_execution(automation["id"], phone, cooldown_days):
+    for phone, phone_rows in by_phone.items():
+        if any(r.get("check_in") == "Yes" or r.get("status") == "Converted to Member" for r in phone_rows):
             continue
-        full_name = row.get("full_name") or row.get("first_name") or ""
-        first_name = row.get("first_name") or (full_name.split(maxsplit=1)[0] if full_name else "")
-        recipients.append({
-            "phone": phone,
-            "full_name": full_name,
-            "first_name": first_name,
-            "class_name": row.get("class_name") or "",
-            "date": row.get("date") or "",
-            "location_name": row.get("location_name") or "",
-        })
+        first_missed = min(r.get("date") or "" for r in phone_rows)
+        if (last_check_in.get(phone) or "") >= first_missed:
+            continue  # הגיעה לשיעור אחר מאז
+        if phone in already_sent or repos.automations.has_recent_execution(automation["id"], phone, cooldown_days):
+            continue
+        recipients.append(_trial_recipient(phone, max(phone_rows, key=lambda r: r.get("date") or "")))
+    return recipients, None
+
+
+# "הגיעו לניסיון ולא המשיכו": הגיעה לאימון ניסיון לפני לפחות min_days_ago ימים (ברירת מחדל שבוע - זמן
+# להחליט), לא הפכה למנויה (לא בסטטוס של Arbox ולא מנוי פעיל בקאש), ומאז לא הגיעה לאף שיעור. ההודעה
+# (trial_no_show_winback) אומרת "שמתי לב שלא המשכת איתנו למנוי" - ולכן מי שכן קנתה מנוי לא נכללת
+def _resolve_trial_not_returned_recipients(repos, automation, now):
+    trigger_config = automation["trigger_config"]
+    rows, error = _past_trial_rows(trigger_config, now, default_window=30, default_min_days=7)
+    if error:
+        return [], error
+    cooldown_days = trigger_config.get("resend_cooldown_days", 90)
+
+    by_phone = {}
+    for row in rows:
+        by_phone.setdefault(row["_phone"], []).append(row)
+    last_check_in = repos.arbox_visit_cache.last_check_in_by_phone()
+    already_sent = _already_sent_phones(repos, automation, cooldown_days)
+
+    recipients = []
+    for phone, phone_rows in by_phone.items():
+        came = [r for r in phone_rows if r.get("check_in") == "Yes"]
+        if not came or any(r.get("status") == "Converted to Member" for r in phone_rows):
+            continue
+        member = repos.arbox_member_cache.get_by_phone(phone)
+        if member and str(member.get("active")) in ("1", "True"):
+            continue
+        trial = max(came, key=lambda r: r.get("date") or "")
+        if (last_check_in.get(phone) or "") > (trial.get("date") or ""):
+            continue  # חזרה לשיעור אחרי הניסיון
+        if phone in already_sent or repos.automations.has_recent_execution(automation["id"], phone, cooldown_days):
+            continue
+        recipients.append(_trial_recipient(phone, trial))
     return recipients, None
 
 
@@ -825,6 +886,7 @@ _AUDIENCE_RESOLVERS = {
     "arbox_lost_leads": _resolve_lost_leads_recipients,
     "arbox_converted_leads": _resolve_converted_leads_recipients,
     "arbox_trial_no_show": _resolve_trial_no_show_recipients,
+    "arbox_trial_not_returned": _resolve_trial_not_returned_recipients,
     "arbox_attendance_milestone": _resolve_attendance_milestone_recipients,
 }
 

@@ -17,6 +17,7 @@
         <option value="arbox_lost_leads" {{ 'selected' if form.get('audience_source') == 'arbox_lost_leads' else '' }}>מתעניינים אבודים (מתוך Arbox, אוטומטי)</option>
         <option value="arbox_converted_leads" {{ 'selected' if form.get('audience_source') == 'arbox_converted_leads' else '' }}>מתעניינים חדשים שהומרו (מתוך Arbox, אוטומטי)</option>
         <option value="arbox_trial_no_show" {{ 'selected' if form.get('audience_source') == 'arbox_trial_no_show' else '' }}>מתעניינות שלא הגיעו לשיעור ניסיון (מתוך Arbox, אוטומטי)</option>
+        <option value="arbox_trial_not_returned" {{ 'selected' if form.get('audience_source') == 'arbox_trial_not_returned' else '' }}>הגיעו לשיעור ניסיון ולא המשיכו (מתוך Arbox, אוטומטי)</option>
         <option value="arbox_attendance_milestone" {{ 'selected' if form.get('audience_source') == 'arbox_attendance_milestone' else '' }}>ברכת מילסטון על כניסה עגולה (מתוך Arbox, אוטומטי)</option>
     </select>
 </div>
@@ -119,21 +120,36 @@
 
 <div class="automations-audience-field" data-for="arbox_trial_no_show">
     <div class="form-group">
-        <label>שעת שליחה</label>
-        <input type="time" name="time_of_day" value="{{ form.get('time_of_day', '09:00') }}">
-    </div>
-    <div class="form-group">
         <label>כמה ימים אחורה לבדוק (חלון)</label>
         <input type="number" name="window_days" min="1" max="365" value="{{ form.get('window_days', 90) }}">
     </div>
     <div class="form-group">
         <label>לא לשלוח שוב לאותה מתעניינת למשך (ימים)</label>
         <input type="number" name="resend_cooldown_days" min="1" max="365" value="{{ form.get('resend_cooldown_days', 90) }}">
-        <p class="hint">נבדק אוטומטית כל יום - מי שנרשמה לשיעור ניסיון בחלון שלמעלה, לא הגיעה
-            בפועל (check-in) ולא הומרה ללקוחה נשלפת ישירות מ-Arbox, בלי רשימת נמענים ידנית.
-            כדי לא לשלוח שוב בכל הרצה לאותה מתעניינת - לא נשלח שוב למי שכבר קיבלה הודעה
-            מהאוטומציה הזו בטווח הימים שלמעלה. אפשר להשתמש ב-{{ '{full_name}' }} או {{ '{first_name}' }},
+        <p class="hint">בכל הרצה נשלפות מ-Arbox מי שנרשמו לשיעור ניסיון בחלון שלמעלה (שכבר התקיים), לא הגיעו
+            אליו, לא הפכו למנויות ולא הגיעו לשום שיעור מאז. לא נשלח שוב למי שכבר קיבלה את אותה הודעה
+            (גם מקמפיין אחר) בטווח הימים שלמעלה. אפשר להשתמש ב-{{ '{full_name}' }} או {{ '{first_name}' }},
             {{ '{class_name}' }}, {{ '{date}' }} ו-{{ '{location_name}' }} בהודעה.</p>
+    </div>
+    <input type="hidden" name="min_days_ago" value="1">
+</div>
+
+<div class="automations-audience-field" data-for="arbox_trial_not_returned">
+    <div class="form-group">
+        <label>כמה ימים אחורה לבדוק (חלון)</label>
+        <input type="number" name="window_days" min="2" max="365" value="{{ form.get('window_days', 30) }}">
+    </div>
+    <div class="form-group">
+        <label>כמה ימים לפחות מאז הניסיון (זמן להחליט לפני שפונים)</label>
+        <input type="number" name="min_days_ago" min="1" max="90" value="{{ form.get('min_days_ago', 7) }}">
+    </div>
+    <div class="form-group">
+        <label>לא לשלוח שוב לאותה מתעניינת למשך (ימים)</label>
+        <input type="number" name="resend_cooldown_days" min="1" max="365" value="{{ form.get('resend_cooldown_days', 90) }}">
+        <p class="hint">בכל הרצה נשלפות מ-Arbox מי שהגיעו לשיעור ניסיון בחלון שלמעלה, לא הפכו למנויות ומאז
+            הניסיון לא הגיעו לאף שיעור. לא נשלח שוב למי שכבר קיבלה את אותה הודעה (גם מקמפיין אחר) בטווח הימים
+            שלמעלה. אפשר להשתמש ב-{{ '{full_name}' }} או {{ '{first_name}' }}, {{ '{class_name}' }},
+            {{ '{date}' }} ו-{{ '{location_name}' }} בהודעה.</p>
     </div>
 </div>
 
@@ -237,7 +253,7 @@
     </div>
 </div>
 
-<div class="automations-audience-field" data-for="manual arbox_active_members">
+<div class="automations-audience-field" data-for="manual arbox_active_members arbox_trial_no_show arbox_trial_not_returned">
     <div class="form-group">
         <label>סוג תזמון</label>
         <select name="schedule_type" class="automations-schedule-type-select" onchange="automationsToggleSchedule(this)">
@@ -282,12 +298,21 @@
 </div>
 
 <script>
+// כמה מקורות קהל חולקים שמות שדות (time_of_day, window_days...) - שדות של בלוק מוסתר מושבתים, כדי שרק
+// העותק הגלוי יישלח בטופס (אחרת השרת קורא את העותק הראשון בדף, לא בהכרח את זה שנערך)
+function automationsSyncDisabled(form) {
+    form.querySelectorAll('.automations-audience-field input, .automations-audience-field select, .automations-audience-field textarea').forEach(function (el) {
+        if (el.classList.contains('automations-audience-select')) return;
+        el.disabled = !!el.closest('[hidden]');
+    });
+}
 function automationsToggleSchedule(select) {
     var form = select.closest('form');
     var selected = select.value;
     form.querySelectorAll('.schedule-field').forEach(function (el) {
         el.hidden = el.dataset.for.split(' ').indexOf(selected) === -1;
     });
+    automationsSyncDisabled(form);
 }
 function automationsToggleAudience(select) {
     var form = select.closest('form');
@@ -295,6 +320,7 @@ function automationsToggleAudience(select) {
     form.querySelectorAll('.automations-audience-field').forEach(function (el) {
         el.hidden = el.dataset.for.split(' ').indexOf(selected) === -1;
     });
+    automationsSyncDisabled(form);
 }
 function automationsFilterMembershipTypes(input) {
     var container = input.closest('.automations-membership-types');
