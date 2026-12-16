@@ -4,6 +4,16 @@
    יתנגשו בין מופעים שונים של הפרטיאל הזה באותו עמוד.
    מצפה למשתנים: form (dict/request.form עם ערכים קיימים, או {} ליצירה חדשה),
    weekday_labels, selected_weekdays (רשימת int - ראו _extract_weekdays בבלופרינט) #}
+{% macro daily_weekdays(form, selected_weekdays, weekday_labels) %}
+    <div class="form-group">
+        <label>ימים בשבוע (אופציונלי - בלי סימון = כל יום)</label>
+        <div class="af-weekdays">
+            {% for i in range(7) %}
+            <label><input type="checkbox" name="weekdays" value="{{ i }}" {{ 'checked' if form.get('schedule_type') == 'weekly' and i in selected_weekdays else '' }}> {{ weekday_labels[i] }}</label>
+            {% endfor %}
+        </div>
+    </div>
+{% endmacro %}
 <div class="form-group">
     <label>מקור קהל</label>
     <select name="audience_source" class="automations-audience-select" onchange="automationsToggleAudience(this)">
@@ -19,6 +29,9 @@
         <option value="arbox_trial_no_show" {{ 'selected' if form.get('audience_source') == 'arbox_trial_no_show' else '' }}>מתעניינות שלא הגיעו לשיעור ניסיון (מתוך Arbox, אוטומטי)</option>
         <option value="arbox_trial_not_returned" {{ 'selected' if form.get('audience_source') == 'arbox_trial_not_returned' else '' }}>הגיעו לשיעור ניסיון ולא המשיכו (מתוך Arbox, אוטומטי)</option>
         <option value="arbox_attendance_milestone" {{ 'selected' if form.get('audience_source') == 'arbox_attendance_milestone' else '' }}>ברכת מילסטון על כניסה עגולה (מתוך Arbox, אוטומטי)</option>
+        {% for source, spec in audience_specs.items() %}
+        <option value="{{ source }}" {{ 'selected' if form.get('audience_source') == source else '' }}>{{ spec.label }}</option>
+        {% endfor %}
     </select>
 </div>
 
@@ -34,9 +47,14 @@
             <option value="active" {{ 'selected' if form.get('audience_status') == 'active' else '' }}>מנויות פעילות בלבד</option>
             <option value="inactive" {{ 'selected' if form.get('audience_status') == 'inactive' else '' }}>לא פעילות בלבד</option>
         </select>
+    </div>
+    <div class="form-group">
+        <label>כמה ימים לפני יום ההולדת (0 = ביום עצמו)</label>
+        <input type="number" name="days_before" min="0" max="60" value="{{ form.get('days_before', 0) }}">
         <p class="hint">נבדק אוטומטית כל יום - מי שיום ההולדת שלה חל היום נשלפת ישירות מ-Arbox,
             בלי רשימת נמענים ידנית. אפשר להשתמש ב-{{ '{full_name}' }} וגם ב-{{ '{age}' }} בהודעה.</p>
     </div>
+    {{ daily_weekdays(form, selected_weekdays, weekday_labels) }}
 </div>
 
 <div class="automations-audience-field" data-for="arbox_membership_expiring">
@@ -51,6 +69,7 @@
             נשלפת ישירות מ-Arbox, בלי רשימת נמענים ידנית. אפשר להשתמש ב-{{ '{full_name}' }},
             {{ '{membership_type_name}' }}, {{ '{end_date}' }} ו-{{ '{days_left}' }} בהודעה.</p>
     </div>
+    {{ daily_weekdays(form, selected_weekdays, weekday_labels) }}
 </div>
 
 <div class="automations-audience-field" data-for="arbox_churned">
@@ -67,6 +86,7 @@
             נפרדות עם מספר ימים שונה. אפשר להשתמש ב-{{ '{full_name}' }},
             {{ '{membership_type_name}' }}, {{ '{end_date}' }} ו-{{ '{days_since}' }} בהודעה.</p>
     </div>
+    {{ daily_weekdays(form, selected_weekdays, weekday_labels) }}
 </div>
 
 <div class="automations-audience-field" data-for="arbox_lost_leads">
@@ -83,6 +103,7 @@
             נפרדות עם מספר ימים שונה. אפשר להשתמש ב-{{ '{full_name}' }},
             {{ '{lost_reason_name}' }} ו-{{ '{days_since}' }} בהודעה.</p>
     </div>
+    {{ daily_weekdays(form, selected_weekdays, weekday_labels) }}
 </div>
 
 <div class="automations-audience-field" data-for="arbox_converted_leads">
@@ -98,6 +119,7 @@
             בטווחים שונים (למשל 3/14 יום, כמו ב-Upgrade360) - יוצרים כמה אוטומציות נפרדות
             עם מספר ימים שונה. אפשר להשתמש ב-{{ '{full_name}' }} ו-{{ '{days_since}' }} בהודעה.</p>
     </div>
+    {{ daily_weekdays(form, selected_weekdays, weekday_labels) }}
 </div>
 
 <div class="automations-audience-field" data-for="arbox_attendance_milestone">
@@ -116,6 +138,7 @@
             אפשר להשתמש ב-{{ '{full_name}' }} או {{ '{first_name}' }}, {{ '{class_name}' }},
             {{ '{staff_member}' }} ו-{{ '{visit_count}' }} בהודעה.</p>
     </div>
+    {{ daily_weekdays(form, selected_weekdays, weekday_labels) }}
 </div>
 
 <div class="automations-audience-field" data-for="arbox_trial_no_show">
@@ -170,6 +193,7 @@
             הלקוחה לא מגיעה, לא נשלח שוב למי שכבר קיבלה הודעה מהאוטומציה הזו בטווח הימים שלמעלה.
             אפשר להשתמש ב-{{ '{full_name}' }}, {{ '{membership_type_name}' }} ו-{{ '{sessions_left}' }} בהודעה.</p>
     </div>
+    {{ daily_weekdays(form, selected_weekdays, weekday_labels) }}
 </div>
 
 <div class="automations-audience-field" data-for="arbox_active_members">
@@ -251,9 +275,43 @@
             (לבחור רק אותו בסינון). אפשר להשתמש ב-{{ '{full_name}' }}, {{ '{class_name}' }},
             {{ '{start_time}' }} ו-{{ '{location_name}' }} בהודעה.</p>
     </div>
+    {{ daily_weekdays(form, selected_weekdays, weekday_labels) }}
 </div>
 
-<div class="automations-audience-field" data-for="manual arbox_active_members arbox_trial_no_show arbox_trial_not_returned">
+{% for source, spec in audience_specs.items() %}
+<div class="automations-audience-field" data-for="{{ source }}">
+    {% for name, label, kind, default, extra in spec.params %}
+    <div class="form-group">
+        <label>{{ label }}</label>
+        {% if kind == 'int' %}
+        <input type="number" name="{{ name }}" min="{{ extra[0] }}" max="{{ extra[1] }}" value="{{ form.get(name, default) }}">
+        {% elif kind == 'select' %}
+        <select name="{{ name }}">
+            {% for value, option_label in extra %}
+            <option value="{{ value }}" {{ 'selected' if form.get(name, default) == value else '' }}>{{ option_label }}</option>
+            {% endfor %}
+        </select>
+        {% elif kind == 'locations' %}
+        <div class="automations-membership-types"><div class="automations-membership-list">
+            {% for loc in locations %}
+            <label class="automations-membership-option">
+                <input type="checkbox" name="{{ name }}" value="{{ loc }}" {{ 'checked' if loc in selected_locations else '' }}> {{ loc }}
+            </label>
+            {% endfor %}
+        </div></div>
+        {% elif kind == 'list' %}
+        {% set current = form.get(name, default) %}
+        <input type="text" name="{{ name }}" value="{{ current|join(', ') if current is not string else current }}">
+        {% else %}
+        <input type="text" name="{{ name }}" value="{{ form.get(name, default) }}">
+        {% endif %}
+    </div>
+    {% endfor %}
+    <p class="hint">{% if spec.hint %}{{ spec.hint }} {% endif %}את התזמון (כל יום / ימים מסוימים, שעה) בוחרים למטה. אפשר להשתמש בהודעה ב: {{ spec.fields }}</p>
+</div>
+{% endfor %}
+
+<div class="automations-audience-field" data-for="manual arbox_active_members arbox_trial_no_show arbox_trial_not_returned {{ audience_specs.keys()|join(' ') }}">
     <div class="form-group">
         <label>סוג תזמון</label>
         <select name="schedule_type" class="automations-schedule-type-select" onchange="automationsToggleSchedule(this)">

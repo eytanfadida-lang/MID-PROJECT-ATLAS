@@ -1,5 +1,6 @@
 import datetime
 
+from atlas.automations import extra_audiences
 from atlas.integrations.arbox import client as arbox_client
 from atlas.integrations.whatsapp import bot as whatsapp_bot
 from atlas.integrations.whatsapp import customer_assistant
@@ -415,9 +416,11 @@ def _resolve_birthday_recipients(repos, automation, now):
     if not api_key:
         return [], "שגיאה טכנית בגישה ל-Arbox (אין מפתח API)"
 
-    today = time_utils.utc_now_to_israel(now).date().isoformat()
+    # days_before: לשלוח X ימים לפני יום ההולדת (0 = ביום עצמו)
+    days_before = int(trigger_config.get("days_before", 0) or 0)
+    target = (time_utils.utc_now_to_israel(now).date() + datetime.timedelta(days=days_before)).isoformat()
     try:
-        people = arbox_client.fetch_arbox_birthdays(api_key, today, today)
+        people = arbox_client.fetch_arbox_birthdays(api_key, target, target)
     except Exception as exc:
         return [], f"שליפת ימי הולדת מ-Arbox נכשלה: {exc}"
 
@@ -429,10 +432,13 @@ def _resolve_birthday_recipients(repos, automation, now):
         phone = normalize_phone(person.get("phone"))
         if not phone:
             continue
+        full_name = person.get("full_name") or person.get("first_name") or ""
         recipients.append({
             "phone": phone,
-            "full_name": person.get("full_name") or person.get("first_name") or "",
+            "full_name": full_name,
+            "first_name": person.get("first_name") or (full_name.split(maxsplit=1)[0] if full_name else ""),
             "age": person.get("age"),
+            "days_before": days_before,
         })
     return recipients, None
 
@@ -857,7 +863,9 @@ def _resolve_attendance_milestone_recipients(repos, automation, now):
         if not phone:
             continue
         full_name = row.get("full_name") or row.get("first_name") or ""
-        new_count = repos.arbox_entrance_counts.record_visit(phone, full_name, yesterday)
+        new_count = repos.arbox_entrance_counts.record_visit(
+            phone, full_name, yesterday, visit_key=f"{row.get('time') or ''}|{row.get('class_name') or ''}",
+        )
         if new_count % milestone_interval != 0:
             continue
         first_name = row.get("first_name") or (full_name.split(maxsplit=1)[0] if full_name else "")
@@ -867,7 +875,7 @@ def _resolve_attendance_milestone_recipients(repos, automation, now):
             "first_name": first_name,
             "visit_count": new_count,
             "class_name": row.get("class_name") or "",
-            "staff_member": row.get("staff_member") or "",
+            "staff_member": row.get("staff_member") or extra_audiences.NO_STAFF,
             "location_name": row.get("location_name") or "",
         })
     return recipients, None
@@ -888,6 +896,7 @@ _AUDIENCE_RESOLVERS = {
     "arbox_trial_no_show": _resolve_trial_no_show_recipients,
     "arbox_trial_not_returned": _resolve_trial_not_returned_recipients,
     "arbox_attendance_milestone": _resolve_attendance_milestone_recipients,
+    **extra_audiences.RESOLVERS,
 }
 
 # נחשף כדי שקוד אחר (הבלופרינט, ה-repository) יוכל לבדוק "האם זו אוטומציה עם קהל דינמי
@@ -947,6 +956,10 @@ def process_scheduled_automations(repos, tenant_id=1):
             # כי ב-get_recipients הוא רק המזהה הפנימי של שורת automation_recipients - לא מידע
             # רלוונטי להודעה
             context = {key: value for key, value in recipient.items() if key not in ("phone", "id")}
+            # {first_name} זמין בכל קהל - גם בקהלים שמחזירים רק שם מלא
+            if not context.get("first_name"):
+                full_name = (context.get("full_name") or "").strip()
+                context["first_name"] = full_name.split(maxsplit=1)[0] if full_name else ""
             created.extend(_fire_automation_steps(
                 repos, automation["id"], context, recipient["phone"], tenant_id=tenant_id,
                 run_after=send_after, process_now=False,

@@ -331,6 +331,7 @@ class AutomationDB:
             "trial_no_show_winback", "2026-12-02T18:00",
         )
         self._seed_trial_followup_automations(conn)
+        self._seed_upgrade360_catalog(conn)
         self._apply_blacklist_additions(conn)
         self._migrate_upgrade360_automations_to_templates(conn)
         return conn
@@ -788,6 +789,36 @@ class AutomationDB:
                 "INSERT INTO automations (tenant_id, name, trigger_type, trigger_config, enabled, "
                 "created_at, updated_at) VALUES (1, ?, 'scheduled', ?, 1, ?, ?)",
                 (name, json.dumps(trigger_config, ensure_ascii=False), now, now),
+            )
+            conn.execute(
+                "INSERT INTO automation_steps (automation_id, step_order, delay_minutes, action_type, "
+                "action_config) VALUES (?, 1, 0, 'send_whatsapp_message', ?)",
+                (cursor.lastrowid, json.dumps(action_config, ensure_ascii=False)),
+            )
+        conn.commit()
+
+    # 16.12.26: האוטומציות שהיו ב-Upgrade360 ולא היו אצלנו (ראו atlas/automations/upgrade360_catalog.py).
+    # נזרעות **כבויות** - מפעילים ידנית אחרי שהתבנית אושרה במטא ואחרי שכיבו את המקבילה ב-Upgrade360.
+    # בדיקה לפי שם, כולל שורות שנמחקו (deleted_at) - כדי שמחיקה מהממשק לא תחזיר אותן
+    @staticmethod
+    def _seed_upgrade360_catalog(conn):
+        import datetime
+
+        from atlas.automations import upgrade360_catalog
+
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        entries = [(name, "scheduled", trigger_config, action_config)
+                   for name, trigger_config, action_config in upgrade360_catalog.SCHEDULED]
+        entries += [(name, trigger_type, None, action_config)
+                    for name, trigger_type, action_config in upgrade360_catalog.INSTANT]
+        for name, trigger_type, trigger_config, action_config in entries:
+            if conn.execute("SELECT 1 FROM automations WHERE name = ?", (name,)).fetchone():
+                continue
+            cursor = conn.execute(
+                "INSERT INTO automations (tenant_id, name, trigger_type, trigger_config, enabled, "
+                "created_at, updated_at) VALUES (1, ?, ?, ?, 0, ?, ?)",
+                (name, trigger_type,
+                 json.dumps(trigger_config, ensure_ascii=False) if trigger_config else None, now, now),
             )
             conn.execute(
                 "INSERT INTO automation_steps (automation_id, step_order, delay_minutes, action_type, "

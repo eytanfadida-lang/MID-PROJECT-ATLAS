@@ -25,6 +25,17 @@ class ArboxEntranceCountDB:
                 last_counted_date TEXT
             )
         """)
+        # כל ביקור שכבר נספר (לקוחה+תאריך+שיעור) והמונה אחריו - כדי שכמה אוטומציות מילסטון (למשל כל 10
+        # וכל 20) שרצות על אותו יום לא יספרו את אותו ביקור פעמיים, וכל אחת תקבל את אותו מספר
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS arbox_entrance_counted_visits (
+                phone TEXT NOT NULL,
+                visit_date TEXT NOT NULL,
+                visit_key TEXT NOT NULL,
+                count_after INTEGER NOT NULL,
+                PRIMARY KEY (phone, visit_date, visit_key)
+            )
+        """)
         return conn
 
     def close(self):

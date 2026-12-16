@@ -57,6 +57,27 @@ class ArboxVisitCacheRepository:
             f"SELECT phone, MAX(visit_date) FROM {TABLE_NAME} WHERE check_in = 'Yes' GROUP BY phone"
         ).fetchall())
 
+    # התאריך הראשון שיש עליו נתונים בקאש - ספירת אימונים לפני התאריך הזה לא ידועה
+    def earliest_date(self):
+        row = self.conn.execute(f"SELECT MIN(visit_date) FROM {TABLE_NAME}").fetchone()
+        return row[0] if row else None
+
+    # כמה פעמים כל טלפון הגיע בפועל (check-in) בין שני תאריכים (כולל) - {phone: count}
+    def check_in_counts(self, from_date, to_date):
+        return dict(self.conn.execute(
+            f"SELECT phone, COUNT(*) FROM {TABLE_NAME} WHERE check_in = 'Yes' "
+            "AND visit_date >= ? AND visit_date <= ? GROUP BY phone",
+            (from_date, to_date),
+        ).fetchall())
+
+    # כמה פעמים טלפון אחד הגיע בפועל בין שני תאריכים (כולל)
+    def count_check_ins(self, phone, from_date, to_date):
+        return self.conn.execute(
+            f"SELECT COUNT(*) FROM {TABLE_NAME} WHERE phone = ? AND check_in = 'Yes' "
+            "AND visit_date >= ? AND visit_date <= ?",
+            (normalize_phone(phone), from_date, to_date),
+        ).fetchone()[0]
+
     # הביקורים האחרונים של טלפון נתון, החדש ביותר קודם - לפאנל בתוסף
     def get_recent_by_phone(self, phone, limit=10):
         rows = self.conn.execute(

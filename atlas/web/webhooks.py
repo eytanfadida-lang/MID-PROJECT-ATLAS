@@ -403,6 +403,15 @@ def landing_page_lead():
         "notes": combined_notes,
     }
     lead_id = repos.leads.create(lead)
+    # הודעה מיידית לליד מדף הנחיתה (כמו "ליד חדש שהתקבל" ב-Upgrade360) - רק אם יש אוטומציה פעילה כזו
+    try:
+        first_name = (full_name or "").strip().split(maxsplit=1)[0] if (full_name or "").strip() else ""
+        automation_engine.fire_trigger(
+            repos, "landing_page_lead", context={"first_name": first_name, "full_name": full_name or ""},
+            phone=normalize_phone(phone), lead_id=lead_id,
+        )
+    except Exception as exc:
+        print(f"[Landing page lead] automation failed: {exc}", flush=True)
     return jsonify({"status": "created", "lead_id": lead_id})
 
 
@@ -900,6 +909,24 @@ def _enrich_arbox_webhook_context(event_name, payload):
     elif event_name in ("purchase", "credit_refusal"):
         # אין שדה first_name נפרד ב-payload (רק "name" מלא) - מאומת מול payload אמיתי לשניהם
         full_name = (payload.get("name") or "").strip()
+        context["first_name"] = full_name.split(maxsplit=1)[0] if full_name else ""
+    # שמות אחידים לכל אירוע (גם לאירועים שעוד לא ראינו להם payload אמיתי) - כדי שתבניות יוכלו להשתמש
+    # ב-{first_name}/{class_name}/{date}/{time}/{location}/{membership}/{end_date} בלי לדעת את שמות השדות של Arbox
+    aliases = {
+        "first_name": ("first_name",),
+        "class_name": ("class_name", "event_name", "session_name"),
+        "location": ("location", "location_name"),
+        "membership": ("membership_type", "membership_type_name"),
+        "end_date": ("end_date", "end"),
+        "coach": ("coach", "staff_member", "coach_name"),
+        "previous_coach": ("previous_coach", "old_coach", "prev_coach", "original_coach", "replaced_coach"),
+        "meeting": ("meeting", "session_name", "appointment_name", "service_name", "event_name"),
+    }
+    for target, sources in aliases.items():
+        if not context.get(target):
+            context[target] = next((payload.get(key) for key in sources if payload.get(key)), "") or ""
+    if not context.get("first_name"):
+        full_name = (payload.get("name") or payload.get("full_name") or "").strip()
         context["first_name"] = full_name.split(maxsplit=1)[0] if full_name else ""
     return context
 

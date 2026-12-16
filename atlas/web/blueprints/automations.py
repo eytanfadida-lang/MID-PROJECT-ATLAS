@@ -5,6 +5,7 @@ from flask import Blueprint, render_template, redirect, url_for, flash, abort, r
 from atlas.data.context import get_repos
 from atlas.core.auth import admin_required
 from atlas.automations.engine import SCHEDULE_TYPES, DYNAMIC_AUDIENCE_SOURCES
+from atlas.automations.extra_audiences import AUDIENCE_SPECS, parse_params as parse_audience_params
 from atlas.integrations.whatsapp import bot as whatsapp_bot
 from atlas.services.automation_recipient_bulk_import import import_recipients_from_file
 
@@ -15,6 +16,12 @@ from atlas.services.automation_recipient_bulk_import import import_recipients_fr
 # atlas/data/automation_db.py). אוטומציות מתוזמנות (trigger_type="scheduled") נוצרות ונערכות
 # לגמרי דרך הממשק. בלאקליסט הוא גלובלי (משותף לכל האוטומציות) - עמוד נפרד, לא פר-שורה
 bp = Blueprint("automations", __name__, url_prefix="/automations")
+
+
+# הקהלים הנוספים (extra_audiences.AUDIENCE_SPECS) זמינים בכל תבנית - הטופס והרשימה נבנים מהם
+@bp.app_context_processor
+def _inject_audience_specs():
+    return {"audience_specs": AUDIENCE_SPECS}
 
 _WEEKDAY_LABELS = ["שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון"]
 
@@ -58,6 +65,7 @@ _CATEGORY_LABELS = {
     "reminders": "תזכורות",
     "retention": "שימור ושיחזור לקוחות",
     "broadcast": "הודעות כלליות",
+    "staff": "צוות וניהול",
     "manual": "רשימה ידנית",
     "immediate": "הודעות מיידיות (מבוססות אירוע)",
 }
@@ -75,6 +83,8 @@ def _automation_category(automation):
     if automation["trigger_type"] != "scheduled":
         return "immediate"
     audience_source = automation["trigger_config"].get("audience_source")
+    if audience_source in AUDIENCE_SPECS:
+        return AUDIENCE_SPECS[audience_source]["category"]
     if audience_source in _REMINDER_AUDIENCE_SOURCES:
         return "reminders"
     if audience_source in _RETENTION_AUDIENCE_SOURCES:
@@ -153,6 +163,34 @@ def _build_message_action_config(form):
 # בפועל קורית בזמן המאוחר יותר - ראו atlas/automations/engine.py §_compute_schedule_instants.
 # כשלא מוגדרת, הורדה=שליחה (ברירת המחדל, שליחה מיידית בלי שלב ביניים)
 def _parse_schedule_form(form):
+    # הקהלים הנוספים: תזמון רגיל לבחירה + הפרמטרים של הקהל (ראו AUDIENCE_SPECS ב-extra_audiences.py)
+    if form.get("audience_source") in AUDIENCE_SPECS:
+        trigger_config, error = _parse_generic_schedule(form)
+        if error:
+            return None, error
+        trigger_config["audience_source"] = form.get("audience_source")
+        trigger_config.update(parse_audience_params(form.get("audience_source"), form))
+        return trigger_config, None
+
+    trigger_config, error = _parse_daily_source(form)
+    if trigger_config is not None or error:
+        return trigger_config, error
+    return _parse_other_sources(form)
+
+
+# קהלים "יומיים" ותיקים: שעה + פרמטרים. אם סומנו ימים בשבוע - נשלח רק בהם (למשל בלי שבת, כמו ב-Upgrade360)
+def _parse_daily_source(form):
+    trigger_config, error = _parse_daily_source_inner(form)
+    if trigger_config is None or error:
+        return trigger_config, error
+    weekdays = sorted({int(value) for value in form.getlist("weekdays") if value.isdigit()}) if hasattr(form, "getlist") else []
+    if weekdays and len(weekdays) < 7:
+        trigger_config["schedule_type"] = "weekly"
+        trigger_config["weekdays"] = weekdays
+    return trigger_config, None
+
+
+def _parse_daily_source_inner(form):
     # "יום הולדת (Arbox)" הוא תמיד תזמון יומי (בודקים כל יום מי חוגג/ת) - לא מציגים את
     # בורר schedule_type הרגיל בטופס, רק שעה + סינון קהל (פעילים/לא פעילים/הכל)
     if form.get("audience_source") == "arbox_birthday":
@@ -160,9 +198,13 @@ def _parse_schedule_form(form):
         audience_status = form.get("audience_status", "all")
         if audience_status not in ("all", "active", "inactive"):
             audience_status = "all"
+        try:
+            days_before = min(max(int(form.get("days_before", "0")), 0), 60)
+        except ValueError:
+            days_before = 0
         return {
             "schedule_type": "daily", "time_of_day": time_of_day,
-            "audience_source": "arbox_birthday", "audience_status": audience_status,
+            "audience_source": "arbox_birthday", "audience_status": audience_status, "days_before": days_before,
         }, None
 
     # "סיום מנוי מתקרב (Arbox)" - גם היא תמיד תזמון יומי (בודקים כל יום מי המנוי שלה
@@ -269,6 +311,21 @@ def _parse_schedule_form(form):
             "locations": form.getlist("locations"),
         }, None
 
+    if form.get("audience_source") == "arbox_attendance_milestone":
+        time_of_day = form.get("time_of_day", "").strip() or "09:00"
+        try:
+            milestone_interval = int(form.get("milestone_interval", "10"))
+        except ValueError:
+            milestone_interval = 10
+        milestone_interval = min(max(milestone_interval, 1), 1000)
+        return {
+            "schedule_type": "daily", "time_of_day": time_of_day,
+            "audience_source": "arbox_attendance_milestone", "milestone_interval": milestone_interval,
+        }, None
+    return None, None
+
+
+def _parse_other_sources(form):
     # שני הקהלים של אימוני ניסיון (Arbox): "נרשמו ולא הגיעו" ו"הגיעו ולא המשיכו". תזמון רגיל לבחירה
     # (למשל שבועי, ראשון 9:00), וחלון רחב אחורה (window_days) - "לא הגיעה" הוא מצב שנשאר, לא יום מסוים.
     # min_days_ago: כמה ימים לפחות עברו מהניסיון (ב"הגיעו ולא המשיכו" - זמן להחליט לפני שפונים).
@@ -297,21 +354,6 @@ def _parse_schedule_form(form):
         if trigger_config["min_days_ago"] >= trigger_config["window_days"]:
             return None, "מספר הימים המינימלי מאז הניסיון חייב להיות קטן מהחלון."
         return trigger_config, None
-
-    # "ברכת מילסטון על נוכחות (Arbox)" - גם תמיד תזמון יומי (בודקים כל יום מי הגיעה
-    # **אתמול** לשיעור עגול - ראו _resolve_attendance_milestone_recipients). הספירה
-    # "מעכשיו קדימה" בלבד (ראו arbox_entrance_count_db.py)
-    if form.get("audience_source") == "arbox_attendance_milestone":
-        time_of_day = form.get("time_of_day", "").strip() or "09:00"
-        try:
-            milestone_interval = int(form.get("milestone_interval", "10"))
-        except ValueError:
-            milestone_interval = 10
-        milestone_interval = min(max(milestone_interval, 1), 1000)
-        return {
-            "schedule_type": "daily", "time_of_day": time_of_day,
-            "audience_source": "arbox_attendance_milestone", "milestone_interval": milestone_interval,
-        }, None
 
     trigger_config, error = _parse_generic_schedule(form)
     if error:
