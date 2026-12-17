@@ -1,4 +1,5 @@
 import datetime
+import random
 
 from atlas.automations import extra_audiences
 from atlas.integrations.arbox import client as arbox_client
@@ -22,7 +23,80 @@ WHATSAPP_FREE_FORM_WINDOW_HOURS = 24
 def fire_trigger(repos, trigger_type, context, phone, lead_id=None, tenant_id=1):
     automations = repos.automations.get_enabled_by_trigger(trigger_type, tenant_id=tenant_id)
     for automation in automations:
+        options = automation["trigger_config"]
+        if _recently_chatted(repos, phone, options):
+            _log_skip_recent_chat(repos, automation["id"], phone, options)
+            continue
+        if not automation.get("send_enabled", True):
+            _log_preview(repos, automation["id"], phone)
+            continue
         _fire_automation_steps(repos, automation["id"], context, phone, lead_id, tenant_id)
+        if options.get("one_time"):
+            repos.automations.disable(automation["id"])
+
+
+# מתג "הורדה" דלוק ו"שליחה" כבוי (כמו ב-Upgrade360): רושמים ביומן מי הייתה מקבלת, בלי לשלוח
+PREVIEW_DETAIL = "הורדה בלבד (השליחה כבויה) - ההודעה לא נשלחה"
+
+
+def _log_preview(repos, automation_id, phone):
+    repos.automations.log_execution(automation_id, phone, "preview", CHANNEL_WHATSAPP_CLOUD_API, PREVIEW_DETAIL)
+
+
+# "בלאקליסט זמני" בהגדרות האוטומציה: לא שולחים ללקוחה שכתבה לנו בוואטסאפ ב-X הימים האחרונים
+def _recently_chatted(repos, phone, options):
+    days = int(options.get("recent_chat_skip_days") or 0)
+    if days <= 0:
+        return False
+    last_incoming = repos.customer_bot_messages.get_last_incoming_at(phone)
+    if not last_incoming:
+        return False
+    try:
+        last_at = datetime.datetime.fromisoformat(last_incoming)
+    except ValueError:
+        return False
+    return datetime.datetime.now() - last_at <= datetime.timedelta(days=days)
+
+
+def _log_skip_recent_chat(repos, automation_id, phone, options):
+    repos.automations.log_execution(
+        automation_id, phone, "skipped", CHANNEL_WHATSAPP_CLOUD_API,
+        f"בלאקליסט זמני: הלקוחה כתבה לנו ב-{options.get('recent_chat_skip_days')} הימים האחרונים",
+    )
+
+
+# "הודעה רנדומלית": כמה נוסחים לאותה אוטומציה, כל נמענת מקבלת אחד באקראי. נוסח בתבנית שעוד לא אושרה
+# במטא לא נבחר (אחרת השליחה תיכשל); אם אי אפשר לבדוק - נשלח הנוסח הראשי
+def _pick_message_variant(action_config):
+    variants = action_config.get("variants") or []
+    if not action_config.get("random") or not variants:
+        return action_config
+    base = {key: value for key, value in action_config.items() if key not in ("variants", "random")}
+    options = [base]
+    approved = None
+    for variant in variants:
+        if variant.get("mode") == "template":
+            if approved is None:
+                try:
+                    approved = {
+                        t.get("name") for t in whatsapp_bot.list_message_templates_cached(whatsapp_bot.CUSTOMER_BOT)
+                        if t.get("status") == "APPROVED"
+                    }
+                except Exception:
+                    approved = set()
+            if variant.get("template_name") not in approved:
+                continue
+        options.append(merge_message_variant(base, variant))
+    return random.choice(options)
+
+
+# נוסח נוסף יורש מהראשי רק הגדרות כלליות (מספר שולח וכו') - לא מדיה בכותרת של תבנית אחרת
+def merge_message_variant(base, variant):
+    merged = {**base, **variant}
+    if variant.get("template_name") != base.get("template_name"):
+        merged.pop("header_media_type", None)
+        merged.pop("header_media_id", None)
+    return merged
 
 
 # משותפת לשני המקורות האפשריים ליצירת due_actions: אירוע חד-פעמי (fire_trigger, נמען יחיד
@@ -101,6 +175,7 @@ def process_due_action(repos, due_action):
         )
         return
 
+    action_config = _pick_message_variant(action_config)
     if action_config.get("mode") == "template":
         _send_template_action(repos, due_action, action_config)
     else:
@@ -324,6 +399,7 @@ def _process_due_actions(repos, limit=50):
             CHANNEL_WHATSAPP_CLOUD_API, "נתקע במצב 'claimed' יותר מדי זמן - סומן כנכשל",
         )
 
+    first_execution_id = repos.automations.max_execution_id()
     due_actions = repos.automations.get_due(limit=limit)
     processed = 0
     for due_action in due_actions:
@@ -331,7 +407,35 @@ def _process_due_actions(repos, limit=50):
         processed += 1
 
     scheduled_fired = process_scheduled_automations(repos)
+    _notify_results(repos, first_execution_id)
     return {"processed": processed, "reclaimed_stale": len(stale), "scheduled_fired": scheduled_fired}
+
+
+# "עדכון כשהודעות נשלחו / לא נשלחו" בהגדרות האוטומציה: התראת push (הפעמון) עם הספירה של הסבב הזה
+def _notify_results(repos, since_execution_id):
+    try:
+        counts = repos.automations.execution_counts_since(since_execution_id)
+        if not counts:
+            return
+        from atlas.services import web_push
+
+        for automation_id, result in counts.items():
+            automation = repos.automations.get_by_id(automation_id)
+            if automation is None:
+                continue
+            options = automation["trigger_config"] or {}
+            lines = []
+            if options.get("notify_on_success") and result["success"]:
+                lines.append(f"{result['success']} הודעות נשלחו")
+            if options.get("notify_on_failure") and result["failed"]:
+                lines.append(f"{result['failed']} הודעות לא נשלחו")
+            if lines and web_push.is_available():
+                web_push.send_to_all(repos, {
+                    "title": f"אוטומציה: {automation['name']}", "body": " · ".join(lines),
+                    "tag": f"automation-{automation_id}", "url": f"/automations/#automation-{automation_id}",
+                })
+    except Exception:
+        pass  # התראה שנכשלה לא אמורה לעצור את השליחות
 
 
 SCHEDULE_TYPES = ("once", "daily", "weekly", "monthly")
@@ -948,8 +1052,16 @@ def process_scheduled_automations(repos, tenant_id=1):
         # ונשלח בהרצה הבאה של process_due_actions
         send_after = send_instant.isoformat(timespec="seconds")
         created = []
+        preview_only = not automation.get("send_enabled", True)
+        options = automation["trigger_config"]
         for recipient in recipients:
             if recipient["phone"] in blacklisted_phones:
+                continue
+            if _recently_chatted(repos, recipient["phone"], options):
+                _log_skip_recent_chat(repos, automation["id"], recipient["phone"], options)
+                continue
+            if preview_only:
+                _log_preview(repos, automation["id"], recipient["phone"])
                 continue
             # כל שדה חוץ מ-phone/id הופך אוטומטית לחלק מה-context (שם מלא, גיל, תאריך סיום
             # מנוי וכו' - לפי מה שהרזולבר הרלוונטי מחזיר, בלי רשימת שדות קשיחה כאן). "id" מוחרג
@@ -966,6 +1078,8 @@ def process_scheduled_automations(repos, tenant_id=1):
             ))
 
         repos.automations.update_last_run(automation["id"], now.isoformat(timespec="seconds"))
+        if options.get("one_time") and not preview_only:
+            repos.automations.disable(automation["id"])
         fired += 1
         for due_action in created:
             if datetime.datetime.fromisoformat(due_action["run_after"]) <= datetime.datetime.now():

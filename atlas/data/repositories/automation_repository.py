@@ -22,12 +22,13 @@ class AutomationRepository:
     # בתוכנית לגבי הכנה ל-multi-tenant
     def get_enabled_by_trigger(self, trigger_type, tenant_id=1):
         rows = self.conn.execute(
-            "SELECT id, name, trigger_config FROM automations "
+            "SELECT id, name, trigger_config, send_enabled FROM automations "
             "WHERE trigger_type = ? AND tenant_id = ? AND enabled = 1 AND deleted_at IS NULL",
             (trigger_type, tenant_id),
         ).fetchall()
         return [
-            {"id": row[0], "name": row[1], "trigger_config": json.loads(row[2]) if row[2] else {}}
+            {"id": row[0], "name": row[1], "trigger_config": json.loads(row[2]) if row[2] else {},
+             "send_enabled": bool(row[3])}
             for row in rows
         ]
 
@@ -75,12 +76,19 @@ class AutomationRepository:
     # בדיוק כמו text_template הרגיל) שממלאות את {{1}},{{2}} וכו' של התבנית המאושרת, לפי הסדר.
     # אין היסטוריית הודעות למצב הזה (התוכן קבוע מראש ב-Meta, אין "לחזור" לנוסח קודם)
     def update_step_template(self, step_id, template_name, template_language, param_templates, delay_minutes):
-        action_config = {
+        step = self.get_step(step_id)
+        # שומרים את שאר ההגדרות (נוסחים נוספים, מספר שולח, מדיה בכותרת אם זו אותה תבנית)
+        action_config = dict(step["action_config"]) if step else {}
+        if action_config.get("template_name") != template_name:
+            action_config.pop("header_media_type", None)
+            action_config.pop("header_media_id", None)
+        action_config.pop("text_template", None)
+        action_config.update({
             "mode": "template",
             "template_name": template_name,
             "template_language": template_language,
             "param_templates": param_templates,
-        }
+        })
         self.conn.execute(
             "UPDATE automation_steps SET delay_minutes = ?, action_config = ? WHERE id = ?",
             (delay_minutes, json.dumps(action_config, ensure_ascii=False), step_id),
@@ -325,7 +333,7 @@ class AutomationRepository:
 
     def get_by_id(self, automation_id, tenant_id=1):
         row = self.conn.execute(
-            "SELECT id, name, trigger_type, enabled, created_at, trigger_config, last_run_at "
+            "SELECT id, name, trigger_type, enabled, created_at, trigger_config, last_run_at, send_enabled "
             "FROM automations WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL",
             (automation_id, tenant_id),
         ).fetchone()
@@ -336,6 +344,7 @@ class AutomationRepository:
             "enabled": bool(row[3]), "created_at": row[4],
             "trigger_config": json.loads(row[5]) if row[5] else {},
             "last_run_at": row[6],
+            "send_enabled": bool(row[7]),
         }
 
     # --- יצירה/עריכה של אוטומציות מתוזמנות (trigger_type='scheduled') דרך הממשק ---
@@ -370,7 +379,7 @@ class AutomationRepository:
     # אוטומציות מתוזמנות מופעלות (לא מבוססות-אירוע) - נסרקות ע"י process_scheduled_automations
     def get_scheduled_automations(self, tenant_id=1):
         rows = self.conn.execute(
-            "SELECT id, name, trigger_config, last_run_at FROM automations "
+            "SELECT id, name, trigger_config, last_run_at, send_enabled FROM automations "
             "WHERE trigger_type = 'scheduled' AND tenant_id = ? AND enabled = 1 AND deleted_at IS NULL",
             (tenant_id,),
         ).fetchall()
@@ -379,6 +388,7 @@ class AutomationRepository:
                 "id": row[0], "name": row[1],
                 "trigger_config": json.loads(row[2]) if row[2] else {},
                 "last_run_at": row[3],
+                "send_enabled": bool(row[4]),
             }
             for row in rows
         ]
@@ -467,6 +477,107 @@ class AutomationRepository:
         )
         self.conn.commit()
         return cursor.rowcount
+
+    # הפסים בכרטיס הפתוח: ימי ההרצה האחרונים (יום = הרצה), מהישן לחדש
+    def get_run_history(self, automation_id, limit=8):
+        rows = self.conn.execute(
+            "SELECT date(created_at), "
+            "SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), "
+            "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), "
+            "SUM(CASE WHEN status = 'preview' THEN 1 ELSE 0 END) "
+            "FROM automation_executions WHERE automation_id = ? "
+            "GROUP BY date(created_at) ORDER BY date(created_at) DESC LIMIT ?",
+            (automation_id, limit),
+        ).fetchall()
+        return [{"date": r[0], "success": r[1] or 0, "failed": r[2] or 0, "preview": r[3] or 0} for r in reversed(rows)]
+
+    # מתגי "הורדה" (enabled) ו"שליחה" (send_enabled): שליחה דורשת הורדה, וכיבוי הורדה מכבה גם שליחה
+    def set_switches(self, automation_id, fetch=None, send=None):
+        row = self.conn.execute(
+            "SELECT enabled, send_enabled FROM automations WHERE id = ? AND deleted_at IS NULL", (automation_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        enabled, send_enabled = bool(row[0]), bool(row[1])
+        if fetch is not None:
+            enabled = fetch
+            if not fetch:
+                send_enabled = False
+        if send is not None:
+            send_enabled = send
+            if send:
+                enabled = True
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            "UPDATE automations SET enabled = ?, send_enabled = ?, updated_at = ? WHERE id = ?",
+            (int(enabled), int(send_enabled), now, automation_id),
+        )
+        self.conn.commit()
+        return {"enabled": enabled, "send_enabled": send_enabled}
+
+    def disable(self, automation_id):
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        self.conn.execute("UPDATE automations SET enabled = 0, updated_at = ? WHERE id = ?", (now, automation_id))
+        self.conn.commit()
+
+    def rename(self, automation_id, name):
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        self.conn.execute("UPDATE automations SET name = ?, updated_at = ? WHERE id = ?", (name, now, automation_id))
+        self.conn.commit()
+
+    # trigger_config גם לאוטומציות מיידיות (שם נשמרות רק ההגדרות: חד-פעמית, בלאקליסט זמני, עדכונים)
+    def set_trigger_config(self, automation_id, trigger_config):
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            "UPDATE automations SET trigger_config = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(trigger_config, ensure_ascii=False), now, automation_id),
+        )
+        self.conn.commit()
+
+    # מחליפה את action_config של שלב (נוסחים רנדומליים, מספר שולח וכו'). שומרת היסטוריה כמו update_step
+    def set_step_action_config(self, step_id, action_config):
+        self.conn.execute(
+            "UPDATE automation_steps SET action_config = ? WHERE id = ?",
+            (json.dumps(action_config, ensure_ascii=False), step_id),
+        )
+        self.conn.commit()
+
+    # שכפול: אותו תזמון ואותם שלבים, כבויה, בלי היסטוריה
+    def duplicate_automation(self, automation_id):
+        row = self.conn.execute(
+            "SELECT tenant_id, name, trigger_type, trigger_config FROM automations WHERE id = ?", (automation_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        cursor = self.conn.execute(
+            "INSERT INTO automations (tenant_id, name, trigger_type, trigger_config, enabled, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, 0, ?, ?)",
+            (row[0], f"{row[1]} (עותק)", row[2], row[3], now, now),
+        )
+        new_id = cursor.lastrowid
+        self.conn.execute(
+            "INSERT INTO automation_steps (automation_id, step_order, delay_minutes, action_type, action_config) "
+            "SELECT ?, step_order, delay_minutes, action_type, action_config FROM automation_steps "
+            "WHERE automation_id = ? ORDER BY step_order",
+            (new_id, automation_id),
+        )
+        self.conn.commit()
+        return new_id
+
+    # לעדכונים (push) אחרי סבב שליחה: כמה נשלחו/נכשלו לכל אוטומציה מאז מזהה יומן נתון
+    def max_execution_id(self):
+        return self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM automation_executions").fetchone()[0]
+
+    def execution_counts_since(self, execution_id):
+        rows = self.conn.execute(
+            "SELECT automation_id, "
+            "SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), "
+            "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) "
+            "FROM automation_executions WHERE id > ? GROUP BY automation_id",
+            (execution_id,),
+        ).fetchall()
+        return {r[0]: {"success": r[1] or 0, "failed": r[2] or 0} for r in rows}
 
     def toggle_enabled(self, automation_id):
         now = datetime.datetime.now().isoformat(timespec="seconds")

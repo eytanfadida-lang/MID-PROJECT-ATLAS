@@ -282,6 +282,27 @@ def create_message_template(config, name, category, language_code, body_text, bo
     return response.json()
 
 
+# עריכת גוף של תבנית קיימת (לפי המזהה שלה ממטא) - התבנית חוזרת לבדיקה אצל מטא. מגבלת מטא: עריכה אחת
+# ב-24 שעות לתבנית, עד 10 בחודש
+def edit_message_template(config, template_id, body_text, body_examples=None):
+    access_token = load_access_token(config)
+    if not access_token:
+        raise RuntimeError("חסר טוקן גישה")
+    body = {"type": "BODY", "text": body_text}
+    if body_examples:
+        body["example"] = {"body_text": [body_examples]}
+    response = requests.post(
+        f"https://graph.facebook.com/{GRAPH_API_VERSION}/{template_id}",
+        headers={"Authorization": f"Bearer {access_token}"},
+        json={"components": [body]},
+        timeout=30,
+    )
+    response.raise_for_status()
+    _TEMPLATE_LIST_CACHE.clear()
+    _TEMPLATE_BODY_CACHE.clear()
+    return response.json()
+
+
 # קאש פנים-תהליכי של גוף תבנית (name -> (body_text, נשלף-מתי)) - נדרש כי get_template_body_text
 # נקראת פעם אחת לכל due_action שנשלח דרך תבנית (ראו _send_template_action ב-engine.py), ובלי
 # קאש זו הייתה קריאת API חוזרת ל-Meta לכל נמענת בנפרד (62 קריאות לאותו מידע בדיוק בשידור אחד).

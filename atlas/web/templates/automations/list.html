@@ -54,6 +54,30 @@
     </select>
 </div>
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="u-i-chevron" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+<symbol id="u-i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+<symbol id="u-i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></symbol>
+<symbol id="u-i-send" viewBox="0 0 24 24"><path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4z"/></symbol>
+<symbol id="u-i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></symbol>
+<symbol id="u-i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+<symbol id="u-i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+<symbol id="u-i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+<symbol id="u-i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+<symbol id="u-i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></symbol>
+<symbol id="u-i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="u-i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="u-i-message" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/><path d="M8 9h8M8 12h5"/></symbol>
+<symbol id="u-i-shuffle" viewBox="0 0 24 24"><path d="M16 4h4v4"/><path d="M4 20 20 4"/><path d="M20 16v4h-4"/><path d="m15 15 5 5"/><path d="M4 4l5 5"/></symbol>
+</svg>
+
+<dialog class="u-phone-dialog" id="u-phone">
+    <div class="u-phone">
+        <div class="u-phone-top">תצוגה בוואטסאפ <button type="button" onclick="this.closest('dialog').close()" aria-label="סגירה">✕</button></div>
+        <div class="u-phone-chat"><div class="u-bubble" id="u-phone-bubble"></div></div>
+        <p class="hint">ערכי דוגמה (נועה, FITNESS MIX וכו') במקום השדות.</p>
+    </div>
+</dialog>
 <div class="auto-list" id="auto-list">
 {% for category_key, category in grouped_automations.items() %}
 <section class="auto-section" data-cat="{{ category_key }}">
@@ -281,6 +305,161 @@ function automationsSetTime(input) {
         input.value = previous;
         alert('שגיאת תקשורת - נסי שוב.');
     });
+}
+
+// ===== הכרטיס הפתוח (גוף שנטען ב-fetch, ראו _card_body.html) =====
+function uCsrf() {
+    var el = document.querySelector('input[name="csrf_token"]');
+    return el ? el.value : '';
+}
+
+function uPost(url, data) {
+    var body = 'csrf_token=' + encodeURIComponent(uCsrf());
+    Object.keys(data || {}).forEach(function (k) { body += '&' + k + '=' + encodeURIComponent(data[k]); });
+    return fetch(url, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body,
+    }).then(function (r) { return r.json(); });
+}
+
+function uReloadAt(id) {
+    window.location.hash = 'automation-' + id;
+    window.location.reload();
+}
+
+function uDialog(id) {
+    var dlg = document.getElementById(id);
+    if (!dlg) return;
+    var lazy = dlg.querySelector('.auto-recipients-lazy[data-url]');
+    if (lazy) {
+        var url = lazy.dataset.url;
+        lazy.removeAttribute('data-url');
+        fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.text(); })
+            .then(function (html) { lazy.innerHTML = html; })
+            .catch(function () { lazy.innerHTML = '<p class="hint">טעינת הנמענים נכשלה.</p>'; });
+    }
+    dlg.showModal();
+}
+
+function uExplain(btn) {
+    var p = btn.closest('.u-sub').querySelector('.u-explain');
+    p.hidden = !p.hidden;
+    btn.setAttribute('aria-expanded', p.hidden ? 'false' : 'true');
+}
+
+// מתגי הורדה/שליחה: השרת מחזיר את שני המצבים (שליחה דורשת הורדה, כיבוי הורדה מכבה שליחה).
+// המתג בכרטיס החיצוני (פעילה/כבויה) מתעדכן בהתאם
+function uSwitch(btn) {
+    var sub = btn.closest('.u-sub');
+    var turningOn = !btn.classList.contains('on');
+    var which = btn.dataset.which;
+    if (btn.dataset.single && !turningOn) which = 'fetch';
+    if (turningOn && which === 'send' && !confirm('להפעיל שליחה אמיתית ללקוחות באוטומציה הזו?')) return;
+    btn.disabled = true;
+    uPost(btn.dataset.url, { which: which, value: turningOn ? 1 : 0 }).then(function (res) {
+        btn.disabled = false;
+        if (!res.ok) { alert(res.error || 'שגיאה'); return; }
+        sub.querySelectorAll('.u-switches .switch').forEach(function (sw) {
+            var on = sw.dataset.which === 'fetch' ? res.enabled : (res.enabled && res.send_enabled);
+            sw.classList.toggle('on', on);
+            sw.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+        sub.classList.toggle('is-off', !res.enabled);
+        var card = sub.closest('.auto-card');
+        if (card) {
+            card.classList.toggle('is-off', !res.enabled);
+            card.dataset.enabled = res.enabled ? '1' : '0';
+            var outer = card.querySelector('.auto-card-head .switch');
+            if (outer) { outer.classList.toggle('on', res.enabled); outer.setAttribute('aria-checked', res.enabled ? 'true' : 'false'); }
+        }
+    }).catch(function () {
+        btn.disabled = false;
+        alert('שגיאת תקשורת - נסי שוב.');
+    });
+}
+
+function uPhone(btn) {
+    var box = btn.closest('.u-msg');
+    document.getElementById('u-phone-bubble').textContent = box.dataset.filled || '';
+    document.getElementById('u-phone').showModal();
+}
+
+function uSendTest(btn) {
+    if (!confirm('לשלוח הודעת בדיקה (עם ערכי דוגמה) למספר של הסטודיו?')) return;
+    btn.disabled = true;
+    uPost(btn.dataset.url).then(function (res) {
+        btn.disabled = false;
+        alert(res.ok ? 'הודעת הבדיקה נשלחה.' : (res.error || 'השליחה נכשלה.'));
+    }).catch(function () { btn.disabled = false; alert('שגיאת תקשורת - נסי שוב.'); });
+}
+
+// העיפרון: התיבה מתחלפת בעורך (כמו ב-Upgrade360)
+function uEditorOpen(btn) {
+    var box = btn.closest('.u-msg');
+    var editor = box.nextElementSibling;
+    if (!editor || !editor.classList.contains('u-editor')) return;
+    box.hidden = true;
+    editor.hidden = false;
+    var ta = editor.querySelector('textarea');
+    ta.dataset.original = ta.value;
+    ta.focus();
+    ta.selectionStart = ta.selectionEnd = ta.value.length;
+}
+
+function uEditorCancel(btn) {
+    var editor = btn.closest('.u-editor');
+    var ta = editor.querySelector('textarea');
+    if (ta.dataset.original !== undefined) ta.value = ta.dataset.original;
+    editor.hidden = true;
+    var box = editor.previousElementSibling;
+    if (box && box.classList.contains('u-msg')) box.hidden = false;
+    var card = editor.closest('.u-new-msg');
+    if (card) card.hidden = true;
+}
+
+function uEditorSave(btn, id) {
+    var editor = btn.closest('.u-editor');
+    var text = editor.querySelector('textarea').value;
+    btn.disabled = true;
+    uPost(editor.dataset.url, { text: text }).then(function (res) {
+        btn.disabled = false;
+        if (!res.ok) { alert(res.error || 'השמירה נכשלה.'); return; }
+        if (res.notice) alert(res.notice);
+        uReloadAt(id);
+    }).catch(function () { btn.disabled = false; alert('שגיאת תקשורת - נסי שוב.'); });
+}
+
+function uNewMessage(btn) {
+    var card = btn.closest('.u-dialog-body').querySelector('.u-new-msg');
+    card.hidden = false;
+    card.querySelector('.u-editor').hidden = false;
+    card.querySelector('textarea').focus();
+}
+
+function uDeleteMessage(btn, id) {
+    if (!confirm('למחוק את הנוסח הזה?')) return;
+    uPost(btn.dataset.url).then(function (res) {
+        if (!res.ok) { alert(res.error || 'המחיקה נכשלה.'); return; }
+        uReloadAt(id);
+    });
+}
+
+function uTogglePop(btn) {
+    var pop = btn.parentElement.querySelector('.u-pop');
+    var open = pop.hidden;
+    document.querySelectorAll('.u-pop').forEach(function (p) { p.hidden = true; });
+    pop.hidden = !open;
+}
+
+// מוסיף אימוג'י/שדה במקום הסמן
+function uInsert(btn, value) {
+    var ta = btn.closest('.u-editor').querySelector('textarea');
+    var start = ta.selectionStart || 0, end = ta.selectionEnd || 0;
+    ta.value = ta.value.slice(0, start) + value + ta.value.slice(end);
+    ta.focus();
+    ta.selectionStart = ta.selectionEnd = start + value.length;
+    btn.closest('.u-pop').hidden = true;
 }
 
 // עובר בין לשוניות (הודעה/תזמון/נמענים/הרצות אחרונות) בתוך אזור העריכה של אוטומציה אחת -

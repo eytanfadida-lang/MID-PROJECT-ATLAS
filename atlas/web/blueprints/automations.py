@@ -6,6 +6,7 @@ from atlas.data.context import get_repos
 from atlas.core.auth import admin_required
 from atlas.automations.engine import SCHEDULE_TYPES, DYNAMIC_AUDIENCE_SOURCES
 from atlas.automations.extra_audiences import AUDIENCE_SPECS, parse_params as parse_audience_params
+from atlas.automations import presentation
 from atlas.integrations.whatsapp import bot as whatsapp_bot
 from atlas.services.automation_recipient_bulk_import import import_recipients_from_file
 
@@ -453,15 +454,277 @@ def card_body(automation_id):
     )
     # הרשימה עצמה נטענת רק בפתיחת הלשונית (recipients_panel); כאן רק מסמנים שיש קהל ידני
     automation["recipients"] = [] if is_manual_audience else None
-    automation["executions"] = repos.automations.get_recent_executions(automation_id, limit=10)
+    automation["executions"] = repos.automations.get_recent_executions(automation_id, limit=30)
+    automation["run_history"] = repos.automations.get_run_history(automation_id)
     automation["message_history"] = (
         repos.automations.get_step_history(automation["steps"][0]["id"]) if automation["steps"] else []
     )
+    automation["when_text"], automation["who_text"] = presentation.describe(automation)
+    automation["explanation"] = presentation.explain(automation)
     return render_template(
         "automations/_card_body.html", a=automation, weekday_labels=_WEEKDAY_LABELS,
         membership_types=repos.arbox_member_cache.get_distinct_membership_types(), locations=LOCATIONS,
-        approved_templates=_get_approved_templates(),
+        approved_templates=_get_approved_templates(), messages=_message_cards(automation),
+        field_choices=presentation.field_choices(), sender_numbers=whatsapp_bot.CUSTOMER_BOT_NUMBER_LABELS,
+        option_keys=_OPTION_KEYS,
     )
+
+
+# ---- כרטיס פתוח בסגנון Upgrade360: מתגים, נוסחים (קבוע/רנדומלי), הגדרות, שכפול ושליחת בדיקה ----
+
+# הגדרות שנשמרות בתוך trigger_config ונשמרות גם כששומרים תזמון חדש
+_OPTION_KEYS = ("one_time", "recent_chat_skip_days", "notify_on_success", "notify_on_failure")
+
+
+def _meta_templates(fresh=False):
+    if not whatsapp_bot.load_waba_id(whatsapp_bot.CUSTOMER_BOT):
+        return {}
+    try:
+        lister = whatsapp_bot.list_message_templates if fresh else whatsapp_bot.list_message_templates_cached
+        return {t.get("name"): t for t in lister(whatsapp_bot.CUSTOMER_BOT)}
+    except Exception:
+        return {}
+
+
+def _template_body(template):
+    return next((c.get("text", "") for c in (template or {}).get("components", []) if c.get("type") == "BODY"), "")
+
+
+# הנוסחים של האוטומציה: הראשי (מסר 1) ואחריו הנוספים (variants). לכל אחד: טקסט עם שמות שדות בעברית,
+# טקסט עם ערכי דוגמה (תצוגה בטלפון) וסטטוס התבנית במטא
+def _message_cards(automation):
+    steps = automation.get("steps") or []
+    if not steps or steps[0]["action_type"] != "send_whatsapp_message":
+        return []
+    config = steps[0]["action_config"]
+    templates = _meta_templates()
+    cards = []
+    for index, item in enumerate([config] + list(config.get("variants") or [])):
+        item = {**config, **item} if index else item
+        status, body = "", None
+        if item.get("mode") == "template":
+            template = templates.get(item.get("template_name"))
+            status = (template or {}).get("status") or ("MISSING" if templates else "")
+            body = _template_body(template) if template else None
+        shown, filled = presentation.message_preview(item, body)
+        cards.append({
+            "index": index, "mode": item.get("mode") or "text", "template_name": item.get("template_name"),
+            "shown": shown, "filled": filled, "status": status, "editable": item.get("mode") != "template" or body is not None or not templates,
+        })
+    return cards
+
+
+def _meta_error(exc):
+    response = getattr(exc, "response", None)
+    if response is not None:
+        try:
+            error = response.json().get("error", {})
+            return error.get("error_user_msg") or error.get("message") or str(exc)
+        except ValueError:
+            pass
+    return str(exc)
+
+
+def _first_message_step(repos, automation_id):
+    steps = repos.automations.get_steps(automation_id)
+    if not steps or steps[0]["action_type"] != "send_whatsapp_message":
+        abort(404)
+    return steps[0]
+
+
+@bp.route("/<int:automation_id>/switch", methods=["POST"])
+@admin_required
+def set_switch(automation_id):
+    which = request.form.get("which")
+    value = request.form.get("value") == "1"
+    if which not in ("fetch", "send"):
+        abort(400)
+    state = get_repos().automations.set_switches(
+        automation_id, fetch=value if which == "fetch" else None, send=value if which == "send" else None,
+    )
+    if state is None:
+        abort(404)
+    return jsonify(ok=True, **state)
+
+
+@bp.route("/<int:automation_id>/duplicate", methods=["POST"])
+@admin_required
+def duplicate_automation(automation_id):
+    new_id = get_repos().automations.duplicate_automation(automation_id)
+    if new_id is None:
+        abort(404)
+    flash("נוצר עותק כבוי של האוטומציה - אפשר לערוך אותו ולהפעיל.", "success")
+    return _back_to_list(new_id)
+
+
+# שליחת בדיקה של נוסח אחד למספר של הסטודיו, עם ערכי דוגמה (לא נרשמת ביומן ההרצות)
+@bp.route("/<int:automation_id>/send-test/<int:index>", methods=["POST"])
+@admin_required
+def send_test(automation_id, index):
+    from atlas.integrations.whatsapp.customer_assistant import OWNER_WHATSAPP_NUMBER
+
+    config = _first_message_step(get_repos(), automation_id)["action_config"]
+    variants = config.get("variants") or []
+    if index > len(variants):
+        abort(404)
+    from atlas.automations.engine import merge_message_variant
+
+    item = merge_message_variant(config, variants[index - 1]) if index else config
+    try:
+        if item.get("mode") == "template":
+            header = None
+            if item.get("header_media_type") and item.get("header_media_id"):
+                header = {"type": item["header_media_type"], "id": item["header_media_id"]}
+            whatsapp_bot.send_template_message(
+                whatsapp_bot.CUSTOMER_BOT, OWNER_WHATSAPP_NUMBER, item.get("template_name"),
+                item.get("template_language") or "he", body_params=presentation.example_params(item),
+                header_media=header, phone_number_id=item.get("phone_number_id"),
+            )
+        else:
+            whatsapp_bot.send_text_message(
+                whatsapp_bot.CUSTOMER_BOT, OWNER_WHATSAPP_NUMBER, presentation.fill_example(item.get("text_template") or ""),
+                phone_number_id=item.get("phone_number_id"),
+            )
+    except Exception as exc:
+        return jsonify(ok=False, error=f"השליחה נכשלה: {_meta_error(exc)}"), 502
+    return jsonify(ok=True)
+
+
+# שמירת נוסח מהעורך (העיפרון). index 0 = הנוסח הראשי, 1.. = נוסחים נוספים, index חדש = הוספת נוסח.
+# בתבנית מטא: התבנית הקיימת נערכת (וחוזרת לאישור), ונוסח חדש נוצר כתבנית חדשה שממתינה לאישור
+@bp.route("/<int:automation_id>/message/<int:index>", methods=["POST"])
+@admin_required
+def save_message(automation_id, index):
+    repos = get_repos()
+    step = _first_message_step(repos, automation_id)
+    config = dict(step["action_config"])
+    variants = [dict(v) for v in config.get("variants") or []]
+    if index > len(variants) + 1:
+        abort(404)
+    is_new = index == len(variants) + 1
+    target = config if index == 0 else ({} if is_new else variants[index - 1])
+    mode = target.get("mode") or config.get("mode") or "text"
+    text = request.form.get("text", "")
+    notice = ""
+
+    if mode != "template":
+        new_text, error = presentation.text_from_editor(text, target.get("text_template") or "")
+        if error:
+            return jsonify(ok=False, error=error), 400
+        if index == 0:
+            repos.automations.update_step(step["id"], new_text, step["delay_minutes"])
+            return jsonify(ok=True)
+        target.update(mode="text", text_template=new_text)
+    else:
+        body, params, examples, error = presentation.template_from_editor(text, target.get("param_templates") or [])
+        if error:
+            return jsonify(ok=False, error=error), 400
+        templates = _meta_templates(fresh=True)
+        name = target.get("template_name")
+        try:
+            if name and name in templates:
+                whatsapp_bot.edit_message_template(whatsapp_bot.CUSTOMER_BOT, templates[name]["id"], body, examples)
+                notice = "הנוסח נשלח למטא לאישור מחדש - עד האישור ההודעה עלולה לא לצאת."
+            else:
+                base = config.get("template_name") or f"automation_{automation_id}"
+                if not name:
+                    n = 2
+                    while f"{base}_v{n}" in templates or any(v.get("template_name") == f"{base}_v{n}" for v in variants):
+                        n += 1
+                    name = f"{base}_v{n}"
+                category = (templates.get(config.get("template_name")) or {}).get("category") or "MARKETING"
+                whatsapp_bot.create_message_template(
+                    whatsapp_bot.CUSTOMER_BOT, name, category, target.get("template_language") or "he", body, examples,
+                )
+                notice = "התבנית נשלחה לאישור מטא - היא תישלח רק אחרי שתאושר."
+        except Exception as exc:
+            return jsonify(ok=False, error=f"מטא דחתה את השינוי: {_meta_error(exc)}"), 400
+        target.update(mode="template", template_name=name, template_language=target.get("template_language") or "he",
+                      param_templates=params)
+
+    if index == 0:
+        config = target
+    elif is_new:
+        variants.append(target)
+    else:
+        variants[index - 1] = target
+    if index != 0 or variants:
+        config["variants"] = variants
+    repos.automations.set_step_action_config(step["id"], config)
+    return jsonify(ok=True, notice=notice)
+
+
+@bp.route("/<int:automation_id>/message/<int:index>/delete", methods=["POST"])
+@admin_required
+def delete_message(automation_id, index):
+    repos = get_repos()
+    step = _first_message_step(repos, automation_id)
+    config = dict(step["action_config"])
+    variants = list(config.get("variants") or [])
+    if index < 1 or index > len(variants):
+        return jsonify(ok=False, error="אי אפשר למחוק את הנוסח הראשי - אפשר למחוק את כל האוטומציה."), 400
+    variants.pop(index - 1)
+    config["variants"] = variants
+    repos.automations.set_step_action_config(step["id"], config)
+    return jsonify(ok=True)
+
+
+# חלון "עריכה": הודעה קבועה/רנדומלית + המספר שממנו נשלח
+@bp.route("/<int:automation_id>/messages-settings", methods=["POST"])
+@admin_required
+def save_messages_settings(automation_id):
+    repos = get_repos()
+    step = _first_message_step(repos, automation_id)
+    config = dict(step["action_config"])
+    config["random"] = request.form.get("random") == "1"
+    phone_number_id = request.form.get("phone_number_id", "")
+    if phone_number_id and phone_number_id in whatsapp_bot.CUSTOMER_BOT_NUMBER_LABELS:
+        config["phone_number_id"] = phone_number_id
+    else:
+        config.pop("phone_number_id", None)
+    repos.automations.set_step_action_config(step["id"], config)
+    flash("ההגדרות נשמרו.", "success")
+    return _back_to_list(automation_id)
+
+
+# חלון "הגדרות": שם, קהל ותזמון (לאוטומציה מתוזמנת), ומתגי חד-פעמית / בלאקליסט זמני / עדכונים
+@bp.route("/<int:automation_id>/settings", methods=["POST"])
+@admin_required
+def save_settings(automation_id):
+    repos = get_repos()
+    automation = repos.automations.get_by_id(automation_id)
+    if automation is None:
+        abort(404)
+    name = request.form.get("name", "").strip()
+    if not name:
+        flash("יש למלא שם.", "error")
+        return _back_to_list(automation_id)
+    trigger_config = dict(automation["trigger_config"] or {})
+    if automation["trigger_type"] == "scheduled" and "audience_source" in request.form:
+        parsed, error = _parse_schedule_form(request.form)
+        if error:
+            flash(error, "error")
+            return _back_to_list(automation_id)
+        trigger_config = parsed
+    for key in _OPTION_KEYS:
+        trigger_config.pop(key, None)
+    if request.form.get("one_time"):
+        trigger_config["one_time"] = True
+    if request.form.get("recent_chat_skip"):
+        try:
+            days = int(request.form.get("recent_chat_skip_days") or 3)
+        except ValueError:
+            days = 3
+        trigger_config["recent_chat_skip_days"] = min(max(days, 1), 90)
+    if request.form.get("notify_on_success"):
+        trigger_config["notify_on_success"] = True
+    if request.form.get("notify_on_failure"):
+        trigger_config["notify_on_failure"] = True
+    if name != automation["name"]:
+        repos.automations.rename(automation_id, name)
+    repos.automations.set_trigger_config(automation_id, trigger_config)
+    flash("ההגדרות נשמרו.", "success")
+    return _back_to_list(automation_id)
 
 
 # תוכן לשונית "נמענים" של אוטומציה אחת - נטען ב-fetch רק כשפותחים את הלשונית, ולא בכל טעינת עמוד
@@ -532,6 +795,9 @@ def edit_schedule(automation_id):
     if error:
         flash(error, "error")
         return _back_to_list(automation_id)
+    for key in _OPTION_KEYS:
+        if key in automation["trigger_config"]:
+            trigger_config[key] = automation["trigger_config"][key]
     repos.automations.update_schedule(automation_id, trigger_config)
     flash("התזמון עודכן בהצלחה.", "success")
     return _back_to_list(automation_id)
