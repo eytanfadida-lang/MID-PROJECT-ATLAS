@@ -6,7 +6,6 @@ from atlas.data.context import get_repos
 from atlas.core.auth import admin_required
 from atlas.automations.engine import SCHEDULE_TYPES, DYNAMIC_AUDIENCE_SOURCES
 from atlas.automations.extra_audiences import AUDIENCE_SPECS, parse_params as parse_audience_params
-from atlas.automations import presentation
 from atlas.integrations.whatsapp import bot as whatsapp_bot
 from atlas.services.automation_recipient_bulk_import import import_recipients_from_file
 
@@ -105,40 +104,6 @@ def _group_by_category(automations):
         key: {"automations": items, "count": len(items)}
         for key, items in grouped.items() if items
     }
-
-
-# כרטיסים בסגנון Upgrade360: קבוצה (group_name) = כרטיס אחד עם תתי-אוטומציות, ימים ושעות משותפים (לפי
-# החברה הראשונה). הקטגוריה של הכרטיס = של החברה הראשונה. מועדפים למעלה
-def _group_cards(automations):
-    cards = {}
-    for automation in automations:
-        when, who = presentation.describe(automation)
-        automation["when_text"], automation["who_text"] = when, who
-        automation["explanation"] = presentation.explain(automation)
-        key = automation.get("group_name") or f"#{automation['id']}"
-        card = cards.setdefault(key, {
-            "key": key, "title": automation.get("group_name") or automation["name"], "members": [],
-        })
-        card["members"].append(automation)
-
-    by_category = {key: [] for key in _CATEGORY_LABELS}
-    for card in cards.values():
-        members = card["members"]
-        lead = members[0]
-        card["lead"] = lead
-        card["category"] = _automation_category(lead)
-        card["starred"] = any(m.get("starred") for m in members)
-        card["active_count"] = sum(1 for m in members if m["enabled"] and m.get("send_enabled", True))
-        card["fetch_count"] = sum(1 for m in members if m["enabled"])
-        card["search"] = " ".join([card["title"]] + [f"{m['name']} {m['when_text']} {m['who_text']}" for m in members])
-        by_category[card["category"]].append(card)
-    result = {}
-    for key, items in by_category.items():
-        if not items:
-            continue
-        items.sort(key=lambda c: (not c["starred"], c["lead"]["id"]))
-        result[key] = {"cards": items, "count": sum(len(c["members"]) for c in items)}
-    return result
 
 
 # מחלצת את ימי השבוע הנבחרים הן מ-request.form (MultiDict, כמה ערכים תחת אותו שם שדה -
@@ -463,178 +428,14 @@ def _parse_generic_schedule(form):
 def list_automations():
     repos = get_repos()
     automations = repos.automations.get_all()
+    for automation in automations:
+        full = repos.automations.get_by_id(automation["id"])
+        automation["trigger_config"] = full["trigger_config"]
+        automation["last_run_at"] = full["last_run_at"]
     return render_template(
-        "automations/list.html", grouped_cards=_group_cards(automations),
+        "automations/list.html", grouped_automations=_group_by_category(automations),
         category_labels=_CATEGORY_LABELS, weekday_labels=_WEEKDAY_LABELS,
     )
-
-
-# נוסחי ההודעות לכל הכרטיסים (עם שמות שדות בעברית + עם ערכי דוגמה לתצוגה בטלפון) - נטען ב-fetch אחרי
-# העמוד, כי גוף תבנית מגיע ממטא (קריאה אחת לרשימת כל התבניות, עם קאש), כדי שהעמוד עצמו לא יחכה לה
-@bp.route("/previews")
-@admin_required
-def message_previews():
-    repos = get_repos()
-    templates = {}
-    if whatsapp_bot.load_waba_id(whatsapp_bot.CUSTOMER_BOT):
-        try:
-            for t in whatsapp_bot.list_message_templates_cached(whatsapp_bot.CUSTOMER_BOT):
-                body = next((c.get("text", "") for c in t.get("components", []) if c.get("type") == "BODY"), "")
-                templates[t.get("name")] = (body, t.get("status"))
-        except Exception:
-            pass
-    result = {}
-    for automation in repos.automations.get_all():
-        steps = repos.automations.get_steps(automation["id"])
-        if not steps:
-            continue
-        step = steps[0]
-        if step["action_type"] == "add_to_whatsapp_group":
-            result[automation["id"]] = {"shown": "הוספה לקבוצת הוואטסאפ של הסניף (לא נשלחת הודעה)", "filled": "", "status": ""}
-            continue
-        config = step["action_config"]
-        body, status = templates.get(config.get("template_name"), (None, None)) if config.get("mode") == "template" else (None, "")
-        shown, filled = presentation.message_preview(config, body)
-        if config.get("mode") == "template" and status is None:
-            status = "MISSING"
-        result[automation["id"]] = {"shown": shown, "filled": filled, "status": status or ""}
-    return jsonify(result)
-
-
-@bp.route("/<int:automation_id>/switch", methods=["POST"])
-@admin_required
-def set_switch(automation_id):
-    which = request.form.get("which")
-    value = request.form.get("value") == "1"
-    if which not in ("fetch", "send"):
-        abort(400)
-    state = get_repos().automations.set_switches(
-        automation_id, fetch=value if which == "fetch" else None, send=value if which == "send" else None,
-    )
-    if state is None:
-        abort(404)
-    return jsonify(ok=True, **state)
-
-
-@bp.route("/<int:automation_id>/star", methods=["POST"])
-@admin_required
-def toggle_star(automation_id):
-    repos = get_repos()
-    starred = request.form.get("value") == "1"
-    repos.automations.set_starred(repos.automations.get_group_member_ids(automation_id), starred)
-    return jsonify(ok=True, starred=starred)
-
-
-@bp.route("/<int:automation_id>/duplicate", methods=["POST"])
-@admin_required
-def duplicate_automation(automation_id):
-    new_id = get_repos().automations.duplicate_automation(automation_id)
-    if new_id is None:
-        abort(404)
-    flash("נוצר עותק כבוי של האוטומציה - אפשר לערוך אותו ולהפעיל.", "success")
-    return _back_to_list(new_id)
-
-
-# שליחת בדיקה למספר של אפרת עם ערכי דוגמה (לא נרשמת ביומן ההרצות ולא נספרת)
-@bp.route("/<int:automation_id>/send-test", methods=["POST"])
-@admin_required
-def send_test(automation_id):
-    from atlas.integrations.whatsapp.customer_assistant import OWNER_WHATSAPP_NUMBER
-
-    repos = get_repos()
-    steps = repos.automations.get_steps(automation_id)
-    if not steps or steps[0]["action_type"] != "send_whatsapp_message":
-        return jsonify(ok=False, error="לאוטומציה הזו אין הודעה לשליחה."), 400
-    config = steps[0]["action_config"]
-    try:
-        if config.get("mode") == "template":
-            header = None
-            if config.get("header_media_type") and config.get("header_media_id"):
-                header = {"type": config["header_media_type"], "id": config["header_media_id"]}
-            whatsapp_bot.send_template_message(
-                whatsapp_bot.CUSTOMER_BOT, OWNER_WHATSAPP_NUMBER, config.get("template_name"),
-                config.get("template_language") or "he", body_params=presentation.example_params(config),
-                header_media=header, phone_number_id=config.get("phone_number_id"),
-            )
-        else:
-            whatsapp_bot.send_text_message(
-                whatsapp_bot.CUSTOMER_BOT, OWNER_WHATSAPP_NUMBER,
-                presentation.fill_example(config.get("text_template") or ""),
-            )
-    except Exception as exc:
-        detail = ""
-        response = getattr(exc, "response", None)
-        if response is not None:
-            try:
-                error = response.json().get("error", {})
-                detail = error.get("error_user_msg") or error.get("message") or ""
-            except ValueError:
-                pass
-        return jsonify(ok=False, error=f"השליחה נכשלה. {detail}".strip()), 502
-    return jsonify(ok=True)
-
-
-def _group_scheduled_members(repos, automation_id):
-    members = []
-    for member_id in repos.automations.get_group_member_ids(automation_id):
-        member = repos.automations.get_by_id(member_id)
-        if member and member["trigger_type"] == "scheduled" and \
-                member["trigger_config"].get("schedule_type") in ("weekly", "daily", "monthly"):
-            members.append(member)
-    return members
-
-
-# יום בשבוע בכרטיס הקבוצה - חל על כל תתי-האוטומציות (לפי הימים של זו שנלחצה)
-@bp.route("/<int:automation_id>/group-weekday/<int:day>", methods=["POST"])
-@admin_required
-def group_toggle_weekday(automation_id, day):
-    repos = get_repos()
-    automation = repos.automations.get_by_id(automation_id)
-    if automation is None or day not in range(7):
-        abort(404)
-    tc = automation["trigger_config"]
-    if tc.get("schedule_type") not in ("weekly", "daily"):
-        abort(404)
-    days = set(range(7)) if tc.get("schedule_type") == "daily" else set(tc.get("weekdays") or [tc.get("weekday", 0)])
-    if day in days:
-        if len(days) == 1:
-            return jsonify(ok=False, error="לא ניתן לכבות את היום האחרון שנשאר פעיל."), 400
-        days.discard(day)
-    else:
-        days.add(day)
-    for member in _group_scheduled_members(repos, automation_id):
-        config = dict(member["trigger_config"])
-        if config.get("schedule_type") == "monthly":
-            continue
-        config.update(schedule_type="weekly", weekdays=sorted(days))
-        config.pop("weekday", None)
-        repos.automations.update_schedule(member["id"], config)
-    return jsonify(ok=True, weekdays=sorted(days))
-
-
-# שעת הורדה/שליחה בכרטיס הקבוצה - חלה על כל תתי-האוטומציות; הורדה חייבת להיות לפני שליחה בכולן
-@bp.route("/<int:automation_id>/group-time", methods=["POST"])
-@admin_required
-def group_set_time(automation_id):
-    repos = get_repos()
-    field = request.form.get("field")
-    value = request.form.get("value", "").strip()
-    if field not in ("time_of_day", "stage_time") or not re.fullmatch(r"\d{2}:\d{2}", value):
-        return jsonify(ok=False, error="פורמט שעה לא תקין."), 400
-    members = _group_scheduled_members(repos, automation_id)
-    if not members:
-        abort(404)
-    for member in members:
-        config = member["trigger_config"]
-        send = value if field == "time_of_day" else config.get("time_of_day")
-        stage = value if field == "stage_time" else config.get("stage_time")
-        if stage and send and stage >= send:
-            return jsonify(ok=False, error="שעת ההורדה חייבת להיות לפני שעת השליחה."), 400
-    for member in members:
-        config = dict(member["trigger_config"])
-        config[field] = value
-        repos.automations.update_schedule(member["id"], config)
-    return jsonify(ok=True, value=value)
 
 
 # גוף כרטיס של אוטומציה אחת (כל טפסי העריכה) - נטען ב-fetch בפתיחת הכרטיס

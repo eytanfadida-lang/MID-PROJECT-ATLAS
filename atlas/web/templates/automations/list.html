@@ -3,21 +3,24 @@
 {% block page_heading %}אוטומציות{% endblock %}
 
 {% block content %}
-{# סיכום כללי לכל העמוד #}
+{# סיכום כללי לכל העמוד + ספירת פעילות לכל קטגוריה (חישוב בתבנית בלבד, בלי שינוי בבלופרינט) #}
 {% set ns = namespace(total=0, active=0, ok=0, fail=0) %}
-{% for category in (grouped_cards or {}).values() %}
-    {% for card in category.cards %}
-        {% for m in card.members %}
-            {% set ns.total = ns.total + 1 %}
-            {% set ns.ok = ns.ok + (m.success_count or 0) %}
-            {% set ns.fail = ns.fail + (m.failed_count or 0) %}
-            {% if m.enabled and m.send_enabled %}{% set ns.active = ns.active + 1 %}{% endif %}
-        {% endfor %}
+{% set cat_active = {} %}
+{% for category_key, category in (grouped_automations or {}).items() %}
+    {% set cns = namespace(active=0) %}
+    {% for automation in category.automations %}
+        {% set ns.total = ns.total + 1 %}
+        {% set ns.ok = ns.ok + (automation.success_count or 0) %}
+        {% set ns.fail = ns.fail + (automation.failed_count or 0) %}
+        {% if automation.enabled %}
+            {% set ns.active = ns.active + 1 %}
+            {% set cns.active = cns.active + 1 %}
+        {% endif %}
     {% endfor %}
+    {% set _ = cat_active.update({category_key: cns.active}) %}
 {% endfor %}
 
-{% macro icon(name) %}<svg width="20" height="20" aria-hidden="true"><use href="#u-i-{{ name }}"/></svg>{% endmacro %}
-
+{# לוח אוטומציות: לשוניות קטגוריה, חיפוש וסינון, וכרטיס לכל אוטומציה (ימים, שעה, מתג, ופתיחה לעריכה) #}
 <div class="auto-head">
     <div>
         <p class="auto-head-sub">
@@ -30,25 +33,11 @@
         <a href="{{ url_for('whatsapp_templates.list_templates') }}" class="btn btn-ghost">תבניות וואטסאפ</a>
     </div>
 </div>
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}" id="auto-csrf">
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-<symbol id="u-i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
-<symbol id="u-i-chevron" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
-<symbol id="u-i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
-<symbol id="u-i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></symbol>
-<symbol id="u-i-send" viewBox="0 0 24 24"><path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4z"/></symbol>
-<symbol id="u-i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></symbol>
-<symbol id="u-i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
-<symbol id="u-i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
-<symbol id="u-i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
-<symbol id="u-i-up" viewBox="0 0 24 24"><path d="m8 10 4-4 4 4"/></symbol>
-<symbol id="u-i-down" viewBox="0 0 24 24"><path d="m8 14 4 4 4-4"/></symbol>
-</svg>
 
-{% if grouped_cards %}
+{% if grouped_automations %}
 <div class="auto-cats" role="tablist" aria-label="קטגוריות">
     <button type="button" class="auto-cat on" role="tab" aria-selected="true" data-cat="">הכל <small>{{ ns.total }}</small></button>
-    {% for category_key, category in grouped_cards.items() %}
+    {% for category_key, category in grouped_automations.items() %}
     <button type="button" class="auto-cat" role="tab" aria-selected="false" data-cat="{{ category_key }}">{{ category_labels.get(category_key, category_key) }} <small>{{ category.count }}</small></button>
     {% endfor %}
 </div>
@@ -66,142 +55,130 @@
 </div>
 
 <div class="auto-list" id="auto-list">
-{% for category_key, category in grouped_cards.items() %}
+{% for category_key, category in grouped_automations.items() %}
 <section class="auto-section" data-cat="{{ category_key }}">
-    <h2 class="auto-section-title">{{ category_labels.get(category_key, category_key) }}</h2>
-    {% for card in category.cards %}
-    {% set lead = card.lead %}
-    {% set tc = lead.trigger_config %}
-    {% set sched = tc.get('schedule_type') if lead.trigger_type == 'scheduled' else None %}
-    <article class="u-group{{ '' if card.fetch_count else ' is-off' }}" data-enabled="{{ 1 if card.active_count else 0 }}"
-             data-search="{{ card.search }}">
-        <header class="u-group-head">
-            <div class="u-group-title">
-                <button type="button" class="u-star{{ ' on' if card.starred else '' }}" aria-pressed="{{ 'true' if card.starred else 'false' }}"
-                        aria-label="מועדפת" title="מועדפת - מוצגת ראשונה"
-                        data-url="{{ url_for('automations.toggle_star', automation_id=lead.id) }}" onclick="uStar(this)">{{ icon('star') }}</button>
-                <div>
-                    <h3>{{ card.title }}</h3>
-                    <p class="u-group-meta">
-                        {% if card.members|length > 1 %}<span>{{ card.members|length }} תתי אוטומציות</span><span class="auto-sep">|</span>{% endif %}
-                        <span><span class="auto-dot {{ 'on' if card.active_count else '' }}"></span>{{ card.active_count }} פעילות</span>
-                        {% if card.fetch_count > card.active_count %}<span class="auto-sep">|</span><span>{{ card.fetch_count - card.active_count }} בהורדה בלבד</span>{% endif %}
-                    </p>
-                </div>
-            </div>
-
-            <div class="u-group-controls">
-                {% if sched in ('weekly', 'daily') %}
-                {% set wd = (tc.weekdays if tc.weekdays else [tc.get('weekday', 0)]) if sched == 'weekly' else [0, 1, 2, 3, 4, 5, 6] %}
-                <div class="auto-days" aria-label="ימי שליחה">
-                    {% for i, letter in [(6, 'א'), (0, 'ב'), (1, 'ג'), (2, 'ד'), (3, 'ה'), (4, 'ו'), (5, 'ש')] %}
-                    <button type="button" class="auto-day{{ ' on' if i in wd else '' }}" title="{{ weekday_labels[i] }}"
-                            aria-label="{{ weekday_labels[i] }}" aria-pressed="{{ 'true' if i in wd else 'false' }}"
-                            data-url="{{ url_for('automations.group_toggle_weekday', automation_id=lead.id, day=i) }}" data-day="{{ i }}"
-                            onclick="automationsToggleWeekday(this)">{{ letter }}</button>
-                    {% endfor %}
-                </div>
-                {% elif sched == 'monthly' %}
-                <span class="u-badge">ב-{{ tc.day_of_month }} לחודש</span>
-                {% elif sched == 'once' %}
-                <span class="u-badge">חד-פעמית · {{ (tc.run_at or '')|replace('T', ' ') }}</span>
-                {% elif not sched %}
-                <span class="u-badge">מיידית - לפי אירוע</span>
-                {% endif %}
-
-                {% if sched in ('weekly', 'daily', 'monthly') %}
-                {% for field, label in [('stage_time', 'הורדה'), ('time_of_day', 'שליחה')] %}
-                <label class="u-time">
-                    <small>{{ label }}</small>
-                    <input type="time" value="{{ tc.get(field) or '' }}" aria-label="שעת {{ label }}" data-field="{{ field }}"
-                           data-url="{{ url_for('automations.group_set_time', automation_id=lead.id) }}" onchange="uSetTime(this)">
-                </label>
-                {% endfor %}
-                {% endif %}
-                <button type="button" class="u-collapse" aria-expanded="true" aria-label="הצגה/הסתרה של {{ card.title }}"
-                        onclick="uCollapse(this)">{{ icon('chevron') }}</button>
-            </div>
-        </header>
-
-        <div class="u-group-body">
-        {% for a in card.members %}
-            <div class="u-sub{{ '' if a.enabled else ' is-off' }}" id="automation-{{ a.id }}" data-id="{{ a.id }}">
-                <div class="u-sub-head">
-                    <div class="u-sub-title">
-                        <h4>{{ a.name }}</h4>
-                        <button type="button" class="u-cond" onclick="uOpen({{ a.id }}, '{{ 'schedule' if a.trigger_type == 'scheduled' else 'message' }}')"
-                                title="לחיצה לעריכת התנאים">{{ a.when_text }}<span aria-hidden="true"> · </span>{{ a.who_text }}</button>
-                    </div>
-                    <div class="u-switches">
-                        {% if a.trigger_type == 'scheduled' %}
-                        <label class="u-switch"><span>הורדה</span>
-                            <button type="button" class="switch {{ 'on' if a.enabled else '' }}" role="switch" aria-checked="{{ 'true' if a.enabled else 'false' }}"
-                                    data-which="fetch" data-url="{{ url_for('automations.set_switch', automation_id=a.id) }}" onclick="uSwitch(this)"><span class="switch-knob"></span></button>
-                        </label>
-                        <label class="u-switch"><span>שליחה</span>
-                            <button type="button" class="switch {{ 'on' if a.enabled and a.send_enabled else '' }}" role="switch" aria-checked="{{ 'true' if a.enabled and a.send_enabled else 'false' }}"
-                                    data-which="send" data-url="{{ url_for('automations.set_switch', automation_id=a.id) }}" onclick="uSwitch(this)"><span class="switch-knob"></span></button>
-                        </label>
+    <h2 class="auto-section-title">{{ category_labels.get(category_key, category_key) }}
+        <span>{{ cat_active[category_key] }} פעילות מתוך {{ category.count }}</span></h2>
+    {% for a in category.automations %}
+    {% set tc = a.trigger_config %}
+    {% set summary %}
+                {% if a.trigger_type == 'scheduled' %}
+                    {% set tc = a.trigger_config %}
+                    {% if tc.audience_source == 'arbox_birthday' %}
+                        יום הולדת (Arbox) -
+                        {{ {'all': 'הכל', 'active': 'פעילות', 'inactive': 'לא פעילות'}[tc.get('audience_status', 'all')] }},
+                        {% if tc.get('days_before') %}{{ tc.days_before }} ימים לפני,{% endif %}
+                        {% if tc.schedule_type == 'weekly' %}{% for w in tc.weekdays %}{{ weekday_labels[w] }}{% if not loop.last %}, {% endif %}{% endfor %},{% endif %}
+                        {{ tc.time_of_day }}
+                    {% elif tc.audience_source == 'arbox_membership_expiring' %}
+                        סיום מנוי בעוד {{ tc.days_before }} ימים (Arbox), {{ tc.time_of_day }}
+                    {% elif tc.audience_source == 'arbox_expiring_sessions' %}
+                        נותרו {{ tc.sessions_left }} ניקובים (Arbox), {{ tc.time_of_day }}
+                    {% elif tc.audience_source == 'arbox_trial_reminder' %}
+                        תזכורת שיעור ניסיון (Arbox) -
+                        {{ 'יום לפני' if tc.reminder_timing != 'same_day' else 'באותו יום' }},
+                        {{ 'עד' if tc.time_filter != 'after' else 'החל מ' }}-{{ tc.before_hour }}:00
+                        {% if tc.locations %}, סניפים: {{ tc.locations|join(', ') }}{% endif %},
+                        {{ tc.time_of_day }}
+                    {% elif tc.audience_source == 'arbox_churned' %}
+                        מנוי פג לפני {{ tc.days_since }} ימים (Arbox), {{ tc.time_of_day }}
+                    {% elif tc.audience_source == 'arbox_lost_leads' %}
+                        ליד אבוד לפני {{ tc.days_since }} ימים (Arbox), {{ tc.time_of_day }}
+                    {% elif tc.audience_source == 'arbox_converted_leads' %}
+                        ליד הומר לפני {{ tc.days_since }} ימים (Arbox), {{ tc.time_of_day }}
+                    {% elif tc.audience_source in ('arbox_trial_no_show', 'arbox_trial_not_returned') %}
+                        {{ 'לא הגיעה לניסיון' if tc.audience_source == 'arbox_trial_no_show' else 'הגיעה לניסיון ולא המשיכה' }}, חלון {{ tc.window_days }} ימים (Arbox) -
+                        {% if tc.schedule_type == 'weekly' %}
+                            {% set wdays = tc.weekdays if tc.weekdays else [tc.get('weekday', 0)] %}
+                            שבועי ({% for d in wdays %}{{ weekday_labels[d] if weekday_labels is defined else d }}{{ ', ' if not loop.last }}{% endfor %}), {{ tc.time_of_day }}
                         {% else %}
-                        <label class="u-switch"><span>שליחה</span>
-                            <button type="button" class="switch {{ 'on' if a.enabled and a.send_enabled else '' }}" role="switch" aria-checked="{{ 'true' if a.enabled and a.send_enabled else 'false' }}"
-                                    data-which="send" data-single="1" data-url="{{ url_for('automations.set_switch', automation_id=a.id) }}" onclick="uSwitch(this)"><span class="switch-knob"></span></button>
-                        </label>
+                            {{ 'יומי' if tc.schedule_type == 'daily' else tc.schedule_type }}, {{ tc.time_of_day }}
                         {% endif %}
-                    </div>
-                </div>
-
-                <div class="u-msg">
-                    <div class="u-msg-main">
-                        <div class="u-msg-text" data-preview="{{ a.id }}">טוען את נוסח ההודעה…</div>
-                        <span class="u-tpl-status" data-status="{{ a.id }}" hidden></span>
-                    </div>
-                    <div class="u-msg-tools">
-                        <button type="button" title="עריכת ההודעה" aria-label="עריכת ההודעה" onclick="uOpen({{ a.id }}, 'message')">{{ icon('edit') }}</button>
-                        <button type="button" title="תצוגה בטלפון" aria-label="תצוגה בטלפון" onclick="uPhone({{ a.id }})">{{ icon('phone') }}</button>
-                        <button type="button" title="שליחת בדיקה למספר של הסטודיו" aria-label="שליחת בדיקה"
-                                data-url="{{ url_for('automations.send_test', automation_id=a.id) }}" onclick="uSendTest(this)">{{ icon('send') }}</button>
-                        <form method="post" action="{{ url_for('automations.delete_automation', automation_id=a.id) }}"
-                              onsubmit="return confirm('למחוק את האוטומציה &quot;{{ a.name }}&quot;?');">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                            <button type="submit" title="מחיקה" aria-label="מחיקה">{{ icon('trash') }}</button>
-                        </form>
-                    </div>
-                </div>
-
-                <div class="u-sub-foot">
-                    <button type="button" class="u-explain-btn" aria-expanded="false" onclick="uExplain(this)">{{ icon('info') }} הסבר על האוטומציה</button>
-                    <div class="u-foot-actions">
-                        <div class="u-bars" role="img" aria-label="הרצות אחרונות">
-                            {% set pad = 8 - (a.run_history|length) %}
-                            {% for _ in range(pad) %}<span class="u-bar"></span>{% endfor %}
-                            {% for r in a.run_history %}
-                            <span class="u-bar {{ 'fail' if r.failed and not r.success else ('mixed' if r.failed else ('ok' if r.success else 'preview')) }}"
-                                  title="{{ r.date }}: {{ r.success }} נשלחו{% if r.failed %}, {{ r.failed }} נכשלו{% endif %}{% if r.preview %}, {{ r.preview }} בהורדה בלבד{% endif %}"></span>
-                            {% endfor %}
-                        </div>
-                        <form method="post" action="{{ url_for('automations.duplicate_automation', automation_id=a.id) }}">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                            <button type="submit" class="u-icon-btn" title="שכפול" aria-label="שכפול">{{ icon('copy') }}</button>
-                        </form>
-                        {% if a.trigger_type == 'scheduled' %}
-                        <button type="button" class="u-btn" onclick="uOpen({{ a.id }}, 'schedule')">{{ icon('settings') }} הגדרות</button>
+                    {% elif tc.audience_source == 'arbox_attendance_milestone' %}
+                        מילסטון כל {{ tc.milestone_interval }} כניסות (Arbox), {{ tc.time_of_day }}
+                    {% else %}
+                        {% if tc.audience_source in audience_specs %}
+                            {{ audience_specs[tc.audience_source].label }} -
                         {% endif %}
-                        <button type="button" class="u-btn u-btn-primary" onclick="uOpen({{ a.id }}, 'message')">{{ icon('edit') }} עריכה</button>
-                    </div>
-                </div>
-                <p class="u-explain" hidden>{{ a.explanation }}
-                    <span class="u-stats">{{ a.success_count }} הצלחות · {{ a.failed_count }} כשלונות{% if a.last_run_at %} · הופעלה לאחרונה {{ a.last_run_at | format_lead_datetime }}{% endif %}</span></p>
-
-                <div id="details-{{ a.id }}" class="auto-card-body" hidden data-url="{{ url_for('automations.card_body', automation_id=a.id) }}">
-                    <div class="skel" role="status" aria-label="טוען">
-                        <div class="skel-tabs"><span></span><span></span><span></span><span></span></div>
-                        <span class="skel-label"></span><span class="skel-field"></span>
-                        <span class="skel-btn"></span>
-                    </div>
-                </div>
+                        {% if tc.audience_source == 'arbox_active_members' %}
+                            לקוחות פעילים (Arbox{% if tc.membership_types %}, {{ tc.membership_types|length }} סוגי מנוי נבחרים{% endif %}{% if tc.locations %}, סניפים: {{ tc.locations|join(', ') }}{% endif %}) -
+                        {% endif %}
+                        {% if tc.schedule_type == 'once' %}
+                            חד-פעמי ב-{{ tc.run_at }}
+                        {% elif tc.schedule_type == 'daily' %}
+                            יומי, {{ tc.time_of_day }}
+                        {% elif tc.schedule_type == 'weekly' %}
+                            {% set wdays = tc.weekdays if tc.weekdays is defined and tc.weekdays else [tc.get('weekday', 0)] %}
+                            {% for w in wdays %}{{ weekday_labels[w] }}{% if not loop.last %}, {% endif %}{% endfor %}
+                            , {{ tc.time_of_day }}
+                        {% elif tc.schedule_type == 'monthly' %}
+                            {{ tc.day_of_month }} לחודש, {{ tc.time_of_day }}
+                        {% endif %}
+                    {% endif %}
+                {% else %}
+                    {{ 'הרשמה לשיעור ניסיון' if a.trigger_type == 'trial_booked' else a.trigger_type }}
+                {% endif %}
+    {% endset %}
+    <article id="automation-{{ a.id }}" class="auto-card{{ '' if a.enabled else ' is-off' }}"
+             data-enabled="{{ 1 if a.enabled else 0 }}" data-search="{{ a.name }} {{ summary|striptags|trim }}">
+        <div class="auto-card-head">
+            <div class="auto-card-main">
+                <h3 class="auto-card-title">{{ a.name }}</h3>
+                <p class="auto-card-meta">
+                    <span class="auto-dot {{ 'on' if a.enabled else '' }}"></span>{{ 'פעילה' if a.enabled else 'כבויה' }}
+                    <span class="auto-sep">|</span>{{ summary|trim|replace('\n', ' ') }}
+                </p>
+                <p class="auto-card-stats">
+                    {% if a.expected_recipient_count is not none %}<span>{{ a.expected_recipient_count }} נמענים צפויים</span>{% endif %}
+                    <span class="{{ 'num-ok' if a.success_count else '' }}">{{ a.success_count }} הצלחות</span>
+                    <span class="{{ 'num-fail' if a.failed_count else '' }}">{{ a.failed_count }} כשלונות</span>
+                </p>
             </div>
-        {% endfor %}
+            {% if a.trigger_type == 'scheduled' %}
+            {% set sched = tc.get('schedule_type') %}
+            {% if sched == 'weekly' %}
+                {% set wd = tc.weekdays if tc.weekdays is defined and tc.weekdays else [tc.get('weekday', 0)] %}
+            {% elif sched == 'daily' or not sched %}
+                {% set wd = [0, 1, 2, 3, 4, 5, 6] %}
+            {% else %}
+                {% set wd = [] %}
+            {% endif %}
+            {% if sched in ('weekly', 'daily') or not sched %}
+            <div class="auto-days" aria-label="ימי שליחה">
+                {% for i, letter in [(6, 'א'), (0, 'ב'), (1, 'ג'), (2, 'ד'), (3, 'ה'), (4, 'ו'), (5, 'ש')] %}
+                <button type="button" class="auto-day{{ ' on' if i in wd else '' }}" title="{{ weekday_labels[i] }}"
+                        aria-label="{{ weekday_labels[i] }}" aria-pressed="{{ 'true' if i in wd else 'false' }}"
+                        data-url="{{ url_for('automations.toggle_weekday', automation_id=a.id, day=i) }}" data-day="{{ i }}"
+                        onclick="automationsToggleWeekday(this)">{{ letter }}</button>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% if tc.time_of_day %}
+            <div class="auto-time"><small>שליחה</small>
+                <input type="time" class="auto-time-input" value="{{ tc.time_of_day }}"
+                       aria-label="שעת שליחה" data-url="{{ url_for('automations.set_time', automation_id=a.id) }}"
+                       onchange="automationsSetTime(this)" onclick="event.stopPropagation()">
+            </div>
+            {% endif %}
+            {% endif %}
+            <form method="post" action="{{ url_for('automations.toggle_automation', automation_id=a.id) }}" class="automations-toggle-form auto-toggle">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="switch {{ 'on' if a.enabled else '' }}" role="switch"
+                        aria-checked="{{ 'true' if a.enabled else 'false' }}" aria-label="{{ a.name }}"
+                        title="{{ 'לחיצה לכיבוי האוטומציה' if a.enabled else 'לחיצה להפעלת האוטומציה' }}">
+                    <span class="switch-knob"></span>
+                </button>
+            </form>
+            <button type="button" class="auto-chevron" aria-expanded="false" aria-label="עריכה ופרטים: {{ a.name }}"
+                    onclick="automationsToggleDetails({{ a.id }}, this)"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        </div>
+        <div id="details-{{ a.id }}" class="auto-card-body" hidden data-url="{{ url_for('automations.card_body', automation_id=a.id) }}">
+                <div class="skel" role="status" aria-label="טוען">
+                    <div class="skel-tabs"><span></span><span></span><span></span><span></span></div>
+                    <span class="skel-label"></span><span class="skel-field"></span>
+                    <span class="skel-label"></span><span class="skel-field skel-tall"></span>
+                    <span class="skel-btn"></span>
+                </div>
         </div>
     </article>
     {% endfor %}
@@ -209,14 +186,6 @@
 {% endfor %}
 <p class="auto-none" id="auto-none" hidden>לא נמצאו אוטומציות שמתאימות לסינון.</p>
 </div>
-
-<dialog class="u-phone-dialog" id="u-phone">
-    <div class="u-phone">
-        <div class="u-phone-top">תצוגה בוואטסאפ <button type="button" onclick="this.closest('dialog').close()" aria-label="סגירה">✕</button></div>
-        <div class="u-phone-chat"><div class="u-bubble" id="u-phone-bubble"></div></div>
-        <p class="hint">ערכי דוגמה (נועה, FITNESS MIX וכו') במקום השדות.</p>
-    </div>
-</dialog>
 {% else %}
 <div class="empty-state automations-empty">
     <strong>אין עדיין אוטומציות</strong>
@@ -225,26 +194,20 @@
 {% endif %}
 
 <script>
-function uCsrf() {
-    var el = document.getElementById('auto-csrf');
-    return el ? el.value : '';
-}
-
-function uPost(url, data) {
-    var body = 'csrf_token=' + encodeURIComponent(uCsrf());
-    Object.keys(data || {}).forEach(function (k) { body += '&' + k + '=' + encodeURIComponent(data[k]); });
-    return fetch(url, {
-        method: 'POST', credentials: 'same-origin',
-        headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body,
-    }).then(function (r) { return r.json(); });
+// פותחת/סוגרת את אזור העריכה של אוטומציה ומסנכרנת את מצב הכפתור (aria-expanded + חץ מסובב)
+function automationsToggleDetails(id, btn) {
+    var body = document.getElementById('details-' + id);
+    body.hidden = !body.hidden;
+    btn.setAttribute('aria-expanded', body.hidden ? 'false' : 'true');
+    btn.closest('.auto-card').classList.toggle('is-open', !body.hidden);
+    if (!body.hidden) automationsLoadBody(body);
 }
 
 // טוענת את גוף הכרטיס (טפסי העריכה) בפתיחה הראשונה בלבד. סקריפטים שמגיעים ב-innerHTML לא רצים
-// מעצמם, לכן מחליפים כל אחד בעותק חדש. tab - הלשונית שתיפתח אחרי הטעינה
-function automationsLoadBody(body, tab) {
+// מעצמם, לכן מחליפים כל אחד בעותק חדש (שרץ במקומו, עם document.currentScript שמצביע עליו)
+function automationsLoadBody(body) {
     var url = body.dataset.url;
-    if (!url) { uSelectTab(body, tab); return; }
+    if (!url) return;
     body.removeAttribute('data-url');
     fetch(url, { credentials: 'same-origin' }).then(function (r) {
         if (!r.ok) throw new Error('bad status');
@@ -256,84 +219,31 @@ function automationsLoadBody(body, tab) {
             s.textContent = old.textContent;
             old.replaceWith(s);
         });
-        uSelectTab(body, tab);
     }).catch(function () {
         body.dataset.url = url;
-        body.innerHTML = '<p class="hint">הטעינה נכשלה - נסי לפתוח שוב.</p>';
+        body.innerHTML = '<p class="hint">הטעינה נכשלה - סגרי ופתחי שוב את הכרטיס.</p>';
     });
 }
 
-function uSelectTab(body, tab) {
-    if (!tab) return;
-    var btn = body.querySelector('.automations-tab-btn[data-tab="' + tab + '"]');
-    if (btn) automationsSwitchTab(btn);
-}
-
-// "עריכה" / "הגדרות" / שורת התנאים: פותחים את אזור העריכה של תת-האוטומציה בלשונית המתאימה.
-// לחיצה שנייה על אותה לשונית סוגרת
-function uOpen(id, tab) {
-    var body = document.getElementById('details-' + id);
-    if (!body) return;
-    if (!body.hidden && body.dataset.tab === tab) {
-        body.hidden = true;
-        return;
-    }
-    body.hidden = false;
-    body.dataset.tab = tab;
-    automationsLoadBody(body, tab);
-}
-
-function uCollapse(btn) {
-    var group = btn.closest('.u-group');
-    var open = btn.getAttribute('aria-expanded') !== 'true';
-    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    group.classList.toggle('is-collapsed', !open);
-}
-
-function uExplain(btn) {
-    var p = btn.closest('.u-sub').querySelector('.u-explain');
-    p.hidden = !p.hidden;
-    btn.setAttribute('aria-expanded', p.hidden ? 'false' : 'true');
-}
-
-function uStar(btn) {
-    var value = btn.classList.contains('on') ? 0 : 1;
-    uPost(btn.dataset.url, { value: value }).then(function (res) {
-        btn.classList.toggle('on', res.starred);
-        btn.setAttribute('aria-pressed', res.starred ? 'true' : 'false');
-    }).catch(function () { alert('שגיאת תקשורת - נסי שוב.'); });
-}
-
-// מתגי הורדה/שליחה: השרת מחזיר את שני המצבים (שליחה דורשת הורדה, כיבוי הורדה מכבה שליחה)
-function uSwitch(btn) {
-    var sub = btn.closest('.u-sub');
-    var turningOn = !btn.classList.contains('on');
-    var which = btn.dataset.which;
-    if (btn.dataset.single && !turningOn) which = 'fetch';
-    if (turningOn && which === 'send' && !confirm('להפעיל שליחה אמיתית ללקוחות באוטומציה הזו?')) return;
-    btn.disabled = true;
-    uPost(btn.dataset.url, { which: which, value: turningOn ? 1 : 0 }).then(function (res) {
-        btn.disabled = false;
-        if (!res.ok) { alert(res.error || 'שגיאה'); return; }
-        sub.querySelectorAll('.u-switches .switch').forEach(function (sw) {
-            var on = sw.dataset.which === 'fetch' ? res.enabled : (res.enabled && res.send_enabled);
-            sw.classList.toggle('on', on);
-            sw.setAttribute('aria-checked', on ? 'true' : 'false');
-        });
-        sub.classList.toggle('is-off', !res.enabled);
-    }).catch(function () {
-        btn.disabled = false;
-        alert('שגיאת תקשורת - נסי שוב.');
-    });
-}
-
-// יום בשבוע בכרטיס הקבוצה - חל על כל תתי-האוטומציות
+// מפעילה/מכבה יום בודד ישירות מהעיגולים בתצוגת-הסיכום (בלי לפתוח את כרטיס העריכה המלא) -
+// fetch לראוט toggle_weekday, ומעדכנת רק את העיגולים האלה לפי הרשימה המעודכנת שחוזרת
+// (לא מניחה מה קרה - השרת הוא מקור האמת, כולל המקרה שהשרת דחה כי זה היה היום האחרון)
 function automationsToggleWeekday(btn) {
     var container = btn.closest('.auto-days');
+    var csrfInput = document.querySelector('input[name="csrf_token"]');
+    var csrf = csrfInput ? csrfInput.value : '';
     btn.disabled = true;
-    uPost(btn.dataset.url).then(function (res) {
+    fetch(btn.dataset.url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'csrf_token=' + encodeURIComponent(csrf),
+    }).then(function (r) { return r.json(); }).then(function (res) {
         btn.disabled = false;
-        if (!res.ok) { alert(res.error || 'שגיאה בעדכון היום.'); return; }
+        if (!res.ok) {
+            alert(res.error || 'שגיאה בעדכון היום.');
+            return;
+        }
         container.querySelectorAll('.auto-day').forEach(function (dayBtn) {
             var isOn = res.weekdays.indexOf(parseInt(dayBtn.dataset.day, 10)) !== -1;
             dayBtn.classList.toggle('on', isOn);
@@ -345,15 +255,27 @@ function automationsToggleWeekday(btn) {
     });
 }
 
-// שעת הורדה/שליחה בכרטיס הקבוצה - חלה על כל תתי-האוטומציות; אם נדחתה, חוזרים לערך הקודם
-function uSetTime(input) {
+// עדכון שעת השליחה ישירות מתיבת "שליחה HH:MM" בתצוגת-הסיכום - fetch ל-set_time, בלי לפתוח
+// את כרטיס העריכה המלא. input type="time" כבר אוכף פורמט חוקי בצד הדפדפן, אבל השרת הוא
+// מקור האמת (כולל בדיקת stage_time) - אם נדחה, מחזירים את הערך הקודם לתיבה
+function automationsSetTime(input) {
     var previous = input.defaultValue;
-    if (!input.value) { input.value = previous; return; }
+    var csrfInput = document.querySelector('input[name="csrf_token"]');
+    var csrf = csrfInput ? csrfInput.value : '';
     input.disabled = true;
-    uPost(input.dataset.url, { field: input.dataset.field, value: input.value }).then(function (res) {
+    fetch(input.dataset.url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'csrf_token=' + encodeURIComponent(csrf) + '&time_of_day=' + encodeURIComponent(input.value),
+    }).then(function (r) { return r.json(); }).then(function (res) {
         input.disabled = false;
-        if (!res.ok) { alert(res.error || 'שגיאה בעדכון השעה.'); input.value = previous; return; }
-        input.defaultValue = res.value;
+        if (!res.ok) {
+            alert(res.error || 'שגיאה בעדכון השעה.');
+            input.value = previous;
+            return;
+        }
+        input.defaultValue = res.time_of_day;
     }).catch(function () {
         input.disabled = false;
         input.value = previous;
@@ -361,27 +283,8 @@ function uSetTime(input) {
     });
 }
 
-var uPreviews = {};
-
-function uPhone(id) {
-    var p = uPreviews[id];
-    document.getElementById('u-phone-bubble').textContent = p ? (p.filled || p.shown) : 'הנוסח עדיין נטען…';
-    document.getElementById('u-phone').showModal();
-}
-
-function uSendTest(btn) {
-    if (!confirm('לשלוח הודעת בדיקה (עם ערכי דוגמה) למספר של הסטודיו?')) return;
-    btn.disabled = true;
-    uPost(btn.dataset.url).then(function (res) {
-        btn.disabled = false;
-        alert(res.ok ? 'הודעת הבדיקה נשלחה.' : (res.error || 'השליחה נכשלה.'));
-    }).catch(function () {
-        btn.disabled = false;
-        alert('שגיאת תקשורת - נסי שוב.');
-    });
-}
-
-// עובר בין לשוניות (הודעה/תזמון/נמענים/הרצות אחרונות) בתוך אזור העריכה של אוטומציה אחת
+// עובר בין לשוניות (הודעה/תזמון/נמענים/הרצות אחרונות) בתוך אזור העריכה של אוטומציה אחת -
+// מוגבל ל-.automations-tabs הקרוב (closest), כי יש מופע נפרד של הפאנל לכל אוטומציה בעמוד
 function automationsSwitchTab(btn) {
     var container = btn.closest('.automations-tabs');
     var tab = btn.dataset.tab;
@@ -391,8 +294,6 @@ function automationsSwitchTab(btn) {
     container.querySelectorAll('.automations-tab-panel').forEach(function (p) {
         p.hidden = p.dataset.tab !== tab;
     });
-    var body = container.closest('.auto-card-body');
-    if (body) body.dataset.tab = tab;
     // רשימת הנמענים נטענת רק בפתיחה הראשונה של הלשונית (בקמפיינים גדולים היא מאות שורות)
     var lazy = tab === 'recipients' && container.querySelector('.auto-recipients-lazy[data-url]');
     if (lazy) {
@@ -406,32 +307,7 @@ function automationsSwitchTab(btn) {
     }
 }
 
-// נוסחי ההודעות נטענים אחרי העמוד (גוף התבנית מגיע ממטא)
-(function () {
-    if (!document.getElementById('auto-list')) return;
-    var statusText = { PENDING: 'ממתינה לאישור מטא', REJECTED: 'התבנית נדחתה במטא', PAUSED: 'התבנית מושהית במטא',
-                       DISABLED: 'התבנית מושבתת במטא', MISSING: 'התבנית לא נמצאה במטא' };
-    fetch('{{ url_for("automations.message_previews") }}', { credentials: 'same-origin' })
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-            uPreviews = data;
-            document.querySelectorAll('[data-preview]').forEach(function (el) {
-                var p = data[el.dataset.preview];
-                el.textContent = p ? p.shown : 'אין הודעה';
-            });
-            document.querySelectorAll('[data-status]').forEach(function (el) {
-                var p = data[el.dataset.status];
-                var text = p && p.status && p.status !== 'APPROVED' ? (statusText[p.status] || p.status) : '';
-                el.hidden = !text;
-                el.textContent = text;
-            });
-        })
-        .catch(function () {
-            document.querySelectorAll('[data-preview]').forEach(function (el) { el.textContent = 'טעינת הנוסח נכשלה - רענני את העמוד.'; });
-        });
-})();
-
-// סינון בצד הלקוח: לשונית קטגוריה + חיפוש + סטטוס
+// סינון בצד הלקוח: לשונית קטגוריה + חיפוש בשם/בתזמון + סטטוס
 (function () {
     var list = document.getElementById('auto-list');
     if (!list) return;
@@ -446,7 +322,7 @@ function automationsSwitchTab(btn) {
         var anyVisible = false;
         list.querySelectorAll('.auto-section').forEach(function (section) {
             var sectionVisible = false;
-            section.querySelectorAll('.u-group').forEach(function (card) {
+            section.querySelectorAll('.auto-card').forEach(function (card) {
                 var ok = (!cat || section.dataset.cat === cat)
                     && (!st || card.dataset.enabled === st)
                     && (!q || (card.dataset.search || '').toLowerCase().indexOf(q) !== -1);
@@ -476,10 +352,15 @@ function automationsSwitchTab(btn) {
 
 // פותחת אוטומטית את האוטומציה שחזרנו אליה אחרי שמירה (ראו _back_to_list בבלופרינט)
 if (window.location.hash && window.location.hash.startsWith('#automation-')) {
-    var uHashId = window.location.hash.replace('#automation-', '');
-    if (document.getElementById('details-' + uHashId)) {
-        uOpen(uHashId, 'message');
-        document.getElementById('automation-' + uHashId).scrollIntoView({ block: 'start' });
+    var automationId = window.location.hash.replace('#automation-', '');
+    var card = document.getElementById('automation-' + automationId);
+    var body = document.getElementById('details-' + automationId);
+    if (card && body) {
+        body.hidden = false;
+        automationsLoadBody(body);
+        card.classList.add('is-open');
+        var chev = card.querySelector('.auto-chevron');
+        if (chev) chev.setAttribute('aria-expanded', 'true');
     }
 }
 </script>
