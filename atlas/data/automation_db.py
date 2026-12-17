@@ -330,6 +330,11 @@ class AutomationDB:
             conn, "אימון ניסיון - הגיעו ולא נרשמו - 2.12.26", ".winback_trial_came_2dec_recipients.json",
             "trial_no_show_winback", "2026-12-02T18:00",
         )
+        # 17.12.26: לידים שקיבלו פרטים על הסטודיו / תוכנית VIP (ייצוא לידים מ-15.12), בלי מנויות פעילות
+        self._seed_template_list_campaign(
+            conn, "לידים שקיבלו פרטים - מוטיבציה - 17.12.26", ".winback_leads_details_17dec_recipients.json",
+            "lead_details_motivation2", "2026-12-17T18:00",
+        )
         self._seed_trial_followup_automations(conn)
         self._seed_upgrade360_catalog(conn)
         self._apply_blacklist_additions(conn)
@@ -366,6 +371,9 @@ class AutomationDB:
         # הבא. השורה נשארת גם כדי שהיסטוריית ההרצות (automation_executions) לא תתייתם
         if "deleted_at" not in columns:
             conn.execute("ALTER TABLE automations ADD COLUMN deleted_at TEXT")
+        # מתג "שליחה" (enabled הוא מתג "הורדה"): הורדה בלי שליחה = הרשימה נשלפת ונרשמת ביומן כ-preview בלי לשלוח
+        if "send_enabled" not in columns:
+            conn.execute("ALTER TABLE automations ADD COLUMN send_enabled INTEGER NOT NULL DEFAULT 1")
 
     # wamid: מזהה ההודעה שהוחזר מוואטסאפ בזמן השליחה - מפתח לקישור חזרה לעדכוני סטטוס משלוח
     # (webhook נפרד, ראו extract_status_updates ב-whatsapp/bot.py). delivery_status:
