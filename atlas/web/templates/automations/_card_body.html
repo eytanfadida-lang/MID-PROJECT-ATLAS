@@ -108,7 +108,7 @@
                             <tr>
                                 <td class="m-title">{{ e.created_at | format_lead_datetime }}</td>
                                 <td data-label="טלפון">{{ e.target_phone }}</td>
-                                <td data-label="סטטוס">{% if e.status == 'skipped' %}<span class="badge">דילוג</span>{% else %}<span class="badge {{ 'badge-green' if e.status == 'success' else 'badge-red' }}">{{ 'הצלחה' if e.status == 'success' else 'כישלון' }}</span>{% endif %}</td>
+                                <td data-label="סטטוס">{% if e.status == 'skipped' %}<span class="badge">דילוג</span>{% elif e.status == 'preview' %}<span class="badge">הורדה בלבד</span>{% else %}<span class="badge {{ 'badge-green' if e.status == 'success' else 'badge-red' }}">{{ 'הצלחה' if e.status == 'success' else 'כישלון' }}</span>{% endif %}</td>
                                 <td data-label="פרטים">{{ e.detail }}</td>
                             </tr>
                             {% endfor %}

@@ -22,7 +22,18 @@ WHATSAPP_FREE_FORM_WINDOW_HOURS = 24
 def fire_trigger(repos, trigger_type, context, phone, lead_id=None, tenant_id=1):
     automations = repos.automations.get_enabled_by_trigger(trigger_type, tenant_id=tenant_id)
     for automation in automations:
+        if not automation.get("send_enabled", True):
+            _log_preview(repos, automation["id"], phone)
+            continue
         _fire_automation_steps(repos, automation["id"], context, phone, lead_id, tenant_id)
+
+
+# מתג "הורדה" דלוק ו"שליחה" כבוי (כמו ב-Upgrade360): רושמים ביומן מי הייתה מקבלת, בלי לשלוח
+PREVIEW_DETAIL = "הורדה בלבד (השליחה כבויה) - ההודעה לא נשלחה"
+
+
+def _log_preview(repos, automation_id, phone):
+    repos.automations.log_execution(automation_id, phone, "preview", CHANNEL_WHATSAPP_CLOUD_API, PREVIEW_DETAIL)
 
 
 # משותפת לשני המקורות האפשריים ליצירת due_actions: אירוע חד-פעמי (fire_trigger, נמען יחיד
@@ -948,8 +959,12 @@ def process_scheduled_automations(repos, tenant_id=1):
         # ונשלח בהרצה הבאה של process_due_actions
         send_after = send_instant.isoformat(timespec="seconds")
         created = []
+        preview_only = not automation.get("send_enabled", True)
         for recipient in recipients:
             if recipient["phone"] in blacklisted_phones:
+                continue
+            if preview_only:
+                _log_preview(repos, automation["id"], recipient["phone"])
                 continue
             # כל שדה חוץ מ-phone/id הופך אוטומטית לחלק מה-context (שם מלא, גיל, תאריך סיום
             # מנוי וכו' - לפי מה שהרזולבר הרלוונטי מחזיר, בלי רשימת שדות קשיחה כאן). "id" מוחרג

@@ -332,6 +332,7 @@ class AutomationDB:
         )
         self._seed_trial_followup_automations(conn)
         self._seed_upgrade360_catalog(conn)
+        self._assign_automation_groups(conn)
         self._apply_blacklist_additions(conn)
         self._migrate_upgrade360_automations_to_templates(conn)
         return conn
@@ -366,6 +367,15 @@ class AutomationDB:
         # הבא. השורה נשארת גם כדי שהיסטוריית ההרצות (automation_executions) לא תתייתם
         if "deleted_at" not in columns:
             conn.execute("ALTER TABLE automations ADD COLUMN deleted_at TEXT")
+        # תצוגה כמו Upgrade360 (16.12.26): group_name - כרטיס משותף עם ימים/שעות משותפים (NULL = כרטיס של
+        # עצמה); send_enabled - מתג "שליחה" (enabled הוא מתג "הורדה": הורדה בלי שליחה = הרשימה נשלפת ונרשמת
+        # ביומן כ-preview בלי לשלוח); starred - מועדפת, מוצגת למעלה
+        if "group_name" not in columns:
+            conn.execute("ALTER TABLE automations ADD COLUMN group_name TEXT")
+        if "send_enabled" not in columns:
+            conn.execute("ALTER TABLE automations ADD COLUMN send_enabled INTEGER NOT NULL DEFAULT 1")
+        if "starred" not in columns:
+            conn.execute("ALTER TABLE automations ADD COLUMN starred INTEGER NOT NULL DEFAULT 0")
 
     # wamid: מזהה ההודעה שהוחזר מוואטסאפ בזמן השליחה - מפתח לקישור חזרה לעדכוני סטטוס משלוח
     # (webhook נפרד, ראו extract_status_updates ב-whatsapp/bot.py). delivery_status:
@@ -825,6 +835,17 @@ class AutomationDB:
                 "action_config) VALUES (?, 1, 0, 'send_whatsapp_message', ?)",
                 (cursor.lastrowid, json.dumps(action_config, ensure_ascii=False)),
             )
+        conn.commit()
+
+    # משייכת לקבוצה (כרטיס משותף) לפי השם - רק לשורות שעוד אין להן קבוצה, כך ששינוי ידני לא נדרס
+    @staticmethod
+    def _assign_automation_groups(conn):
+        from atlas.automations.upgrade360_catalog import GROUPS
+
+        conn.executemany(
+            "UPDATE automations SET group_name = ? WHERE name = ? AND group_name IS NULL",
+            [(group, name) for name, group in GROUPS.items()],
+        )
         conn.commit()
 
     # זורעת פעם אחת את אוטומציית "לא הגיעו לשיעור ניסיון" (ראו _TRIAL_NO_SHOW_ACTION_CONFIG
