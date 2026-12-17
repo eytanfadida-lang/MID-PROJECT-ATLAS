@@ -335,6 +335,11 @@ class AutomationDB:
             conn, "לידים שקיבלו פרטים - מוטיבציה - 17.12.26", ".winback_leads_details_17dec_recipients.json",
             "lead_details_motivation2", "2026-12-17T18:00",
         )
+        # 17.12.26: לידים בסטטוס "היא תחזור אלינו" (ייצוא לידים מ-17.12), בלי מנויות פעילות ובלי מי שבקמפיין של 18:00
+        self._seed_template_list_campaign(
+            conn, "לידים שאמרו שיחזרו - תזכורת - 17.12.26", ".winback_leads_callback_recipients.json",
+            "lead_said_will_return", "2026-12-17T19:30",
+        )
         self._seed_trial_followup_automations(conn)
         self._seed_upgrade360_catalog(conn)
         self._apply_blacklist_additions(conn)
