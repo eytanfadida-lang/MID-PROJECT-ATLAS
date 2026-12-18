@@ -168,6 +168,20 @@ class LeadRepository:
             params=(status,),
         )
 
+    # שם הליד העדכני ביותר לכל טלפון מהרשימה (טלפון בלי ליד/בלי שם - לא מופיע) - לרשימת השיחות, שאילתה אחת לכולן
+    def get_names_by_phones(self, phones):
+        phones = list(phones)
+        names = {}
+        for start in range(0, len(phones), 500):
+            chunk = phones[start:start + 500]
+            rows = self.conn.execute(
+                f"SELECT phone, full_name FROM {TABLE_NAME} WHERE phone IN ({','.join('?' * len(chunk))}) "
+                "AND TRIM(COALESCE(full_name, '')) != '' ORDER BY id",
+                chunk,
+            ).fetchall()
+            names.update((phone, name.strip()) for phone, name in rows)  # ORDER BY id - האחרון גובר
+        return names
+
     # מחזירה את הלידים לפי מספר טלפון
     def get_by_phone(self, phone):
         return pd.read_sql_query(

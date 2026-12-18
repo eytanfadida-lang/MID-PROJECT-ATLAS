@@ -46,11 +46,17 @@ def _with_number_labels(conversations, repos=None):
 # שעוד לא הפך ללקוחה ב-Arbox, או מספר שגוי) - הטמפלט נופל חזרה למספר הטלפון/מסתיר את השדות.
 # הקאש והשהיות הבוט נשלפים בשאילתה אחת לכל הרשימה (לא שאילתה לכל שיחה)
 def _with_names(conversations, repos):
-    members = repos.arbox_member_cache.get_many_by_phone([c["phone"] for c in conversations])
+    phones = [c["phone"] for c in conversations]
+    members = repos.arbox_member_cache.get_many_by_phone(phones)
     paused = repos.customer_bot_messages.paused_phones()
+    # שם לשיחה גם למי שאינה ב-Arbox: שם הליד ב-CRM, ואם אין - השם מפרופיל הוואטסאפ שלה
+    missing = [p for p in phones if not members.get(p)]
+    lead_names = repos.leads.get_names_by_phones(missing) if missing else {}
+    profile_names = repos.customer_bot_messages.get_profile_names(missing) if missing else {}
     for conversation in conversations:
         member = members.get(conversation["phone"])
         full_name = f"{member['first_name']} {member['last_name']}".strip() if member else ""
+        full_name = full_name or lead_names.get(conversation["phone"]) or profile_names.get(conversation["phone"])
         conversation["full_name"] = full_name or None
         conversation["membership_type_name"] = (member or {}).get("membership_type_name") or None
         conversation["membership_start_date"] = (member or {}).get("membership_start_date") or None

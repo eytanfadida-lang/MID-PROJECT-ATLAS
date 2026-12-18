@@ -107,6 +107,8 @@ def ingest(repos, account_id, items):
             skipped += 1
             continue
         key = phone_key(digits)
+        if direction == "in" and item.get("push_name"):
+            repos.customer_bot_messages.save_profile_name(key, item.get("push_name"))
         attachment_url = _save_attachment(key, item.get("attachment"))
         body = str(item.get("body") or "")[:MAX_BODY_LENGTH]
         if not body and not attachment_url:

@@ -306,6 +306,29 @@ class CustomerBotMessageRepository:
 
     # בודקת אם הבוט מושהה לשיחה הזו (נציגה אנושית כותבת ישירות) - ראו set_bot_paused.
     # נבדקת ב-webhooks.py לפני כל טיפול בבוט (גם לפני fallback של הודעה לא-טקסטואלית)
+    # שומרת/מעדכנת את שם פרופיל הוואטסאפ של הלקוחה (ריק - מתעלמת). נכשל בשקט: שם הוא תוספת לתצוגה בלבד
+    def save_profile_name(self, phone, profile_name):
+        profile_name = " ".join(str(profile_name or "").split())[:80]
+        if not phone or not profile_name:
+            return
+        self.conn.execute(
+            "INSERT INTO bot_contact_names (phone, profile_name, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(phone) DO UPDATE SET profile_name = excluded.profile_name, updated_at = excluded.updated_at "
+            "WHERE bot_contact_names.profile_name != excluded.profile_name",
+            (phone, profile_name, datetime.datetime.now().isoformat(timespec="seconds")),
+        )
+        self.conn.commit()
+
+    def get_profile_names(self, phones):
+        phones = list(phones)
+        names = {}
+        for start in range(0, len(phones), 500):
+            chunk = phones[start:start + 500]
+            names.update(self.conn.execute(
+                f"SELECT phone, profile_name FROM bot_contact_names WHERE phone IN ({','.join('?' * len(chunk))})", chunk
+            ).fetchall())
+        return names
+
     def paused_phones(self):
         return {row[0] for row in self.conn.execute("SELECT phone FROM bot_paused_conversations").fetchall()}
 

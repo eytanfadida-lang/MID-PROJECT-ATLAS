@@ -43,6 +43,15 @@ class CustomerBotMessageDB:
                 paused_at TEXT NOT NULL
             )
         """)
+        # השם שהלקוחה הגדירה בפרופיל הוואטסאפ שלה (מגיע עם כל הודעה נכנסת) - שורה אחת לכל טלפון,
+        # מתעדכנת בכל הודעה. משמש כשם לשיחה כשאין לה שם ב-Arbox או בלידים (ראו _with_names)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS bot_contact_names (
+                phone TEXT PRIMARY KEY,
+                profile_name TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
         return conn
 
     # מיגרציה קלה: מוסיפה עמודות חדשות אם עוד לא קיימות -

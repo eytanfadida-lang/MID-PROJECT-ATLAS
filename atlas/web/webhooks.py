@@ -611,6 +611,10 @@ def whatsapp_customer_webhook():
         repos.whatsapp_state.mark_processed(message_id)
 
     caller_phone = normalize_phone(from_number)
+    try:
+        repos.customer_bot_messages.save_profile_name(caller_phone, whatsapp_bot.extract_sender_profile_name(payload))
+    except Exception as exc:
+        print(f"[WhatsApp customer webhook] saving profile name failed: {exc}", flush=True)
     # נשמרים עם כל הודעה נכנסת: ה-wamid שלה (כדי שאפשר יהיה להשיב לה בציטוט מהממשק), ואם הלקוחה
     # ציטטה הודעה קודמת ("השב" בוואטסאפ) - לאיזו הודעה בשיחה
     incoming_meta = {
