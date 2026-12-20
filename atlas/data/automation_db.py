@@ -340,6 +340,16 @@ class AutomationDB:
             conn, "לידים שאמרו שיחזרו - תזכורת - 17.12.26", ".winback_leads_callback_recipients.json",
             "lead_said_will_return", "2026-12-17T19:30",
         )
+        # 20-21.12.26: מנויות שהמנוי שלהן הסתיים בין 1.1.26 ל-1.7.26 ולא פעילות היום (564, שורה לכל טלפון),
+        # בשתי מנות - הסיומים האחרונים (אפריל-יולי) היום ב-18:00, והשאר (ינואר-אפריל) מחר ב-8:30
+        self._seed_template_list_campaign(
+            conn, "חזרה למנויות ינואר-יולי 26 - מנה 1 - 20.12.26", ".winback_expired_h1_20dec_recipients.json",
+            "member_longtime_winback", "2026-12-20T18:00",
+        )
+        self._seed_template_list_campaign(
+            conn, "חזרה למנויות ינואר-יולי 26 - מנה 2 - 21.12.26", ".winback_expired_h1_21dec_recipients.json",
+            "member_longtime_winback", "2026-12-21T08:30",
+        )
         self._seed_trial_followup_automations(conn)
         self._seed_upgrade360_catalog(conn)
         self._apply_blacklist_additions(conn)
