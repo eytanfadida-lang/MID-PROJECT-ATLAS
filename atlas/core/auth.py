@@ -86,9 +86,24 @@ def permission_required(permission):
             user = current_user()
             if user is None:
                 return redirect(url_for("auth.login"))
-            if user["role"] == roles.ADMIN:
-                return view(*args, **kwargs)
-            if permission not in user.get("permissions", []):
+            if not roles.has_permission(user, permission):
+                abort(403)
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    return decorator
+
+
+# גישה לפי יכולת של התפקיד (ראו CAP_* ב-core/roles.py) - למשל שיחות בוט למכירות ולמנהל/ת, אוטומציות רק למנהל/ת
+def capability_required(capability):
+    def decorator(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            user = current_user()
+            if user is None:
+                return redirect(url_for("auth.login"))
+            if not roles.can(user, capability):
                 abort(403)
             return view(*args, **kwargs)
 

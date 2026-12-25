@@ -5,7 +5,7 @@
 {% block content %}
 <div class="automations-header">
     <div class="automations-actions">
-        <a href="{{ url_for('customers.new_customer') }}" class="btn">＋ לקוח חדש</a>
+        {% if can('edit_customers') %}<a href="{{ url_for('customers.new_customer') }}" class="btn">＋ לקוח חדש</a>{% endif %}
     </div>
 </div>
 
@@ -49,7 +49,7 @@
             <td class="automations-row-actions">
                 <div class="cust-actions">
                     <a href="{{ url_for('customers.detail', customer_id=c.id) }}" class="btn btn-ghost btn-sm">הצג</a>
-                    {% if current_user.role == ROLE_ADMIN %}
+                    {% if has_perm('manage_customers') %}
                     <form method="post" action="{{ url_for('customers.delete', customer_id=c.id) }}"
                           onsubmit="return confirm('האם אתה בטוח שברצונך למחוק את הלקוח?');">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

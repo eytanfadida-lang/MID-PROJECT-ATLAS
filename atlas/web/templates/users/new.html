@@ -23,18 +23,14 @@
         <label>תפקיד</label>
         <select name="role">
             {% for r in roles %}
-            <option value="{{ r }}">{{ r }}</option>
+            <option value="{{ r }}" {% if r == default_role %}selected{% endif %}>{{ role_label(r) }}</option>
             {% endfor %}
         </select>
     </div>
     <div class="form-group lead-form-wide">
-        <label>הרשאות</label>
-        <div class="af-weekdays">
-            <label><input type="checkbox" name="permissions" value="manage_users"> ניהול משתמשים</label>
-            <label><input type="checkbox" name="permissions" value="manage_appointments"> ניהול תורים</label>
-            <label><input type="checkbox" name="permissions" value="manage_leads"> ניהול לידים</label>
-            <label><input type="checkbox" name="permissions" value="manage_customers"> ניהול לקוחות</label>
-        </div>
+        <p class="hint"><strong>בעלים</strong> - הכל, כולל משתמשים, אינטגרציות ושימוש Arbox.<br>
+        <strong>מנהל/ת</strong> - לידים, לקוחות, תורים, שיחות בוט, אוטומציות וקמפיינים, תבניות ורשימת החרגה. בלי משתמשים ואינטגרציות.<br>
+        <strong>מכירות</strong> - כל הלידים, שיחות בוט (כולל מענה ללקוחות ושימוש בתגובות מהירות), תורים, וצפייה בלקוחות. בלי אוטומציות, תבניות ומחיקות.</p>
     </div>
     <button type="submit" class="btn">צור משתמש</button>
 </form>

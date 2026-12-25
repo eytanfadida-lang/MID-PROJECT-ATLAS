@@ -77,23 +77,35 @@ def arbox_usage():
     )
 
 
+# התפקידים לבחירה בעריכה: שלושת התפקידים, ומשתמש ותיק בתפקיד הישן "user" יכול גם להישאר בו
+def _role_choices(user):
+    return roles.ASSIGNABLE_ROLES + ([roles.USER] if user["role"] == roles.USER else [])
+
+
+def _admin_count():
+    users = get_repos().users.get_all()
+    return int((users["role"] == roles.ADMIN).sum())
+
+
 @bp.route("/new", methods=["GET", "POST"])
 @admin_required
 def new_user():
     if request.method == "POST":
         username = request.form.get("username", "")
         password = request.form.get("password", "")
-        role = request.form.get("role", roles.USER)
+        role = request.form.get("role", roles.SALES)
+        if role not in roles.ASSIGNABLE_ROLES:
+            role = roles.SALES
         permissions = [permission for permission in request.form.getlist("permissions") if permission]
 
         try:
             get_repos().users.create(username, password, role, permissions)
-            flash(f"המשתמש '{username}' נוצר בהצלחה (תפקיד: {role}).", "success")
+            flash(f"המשתמש '{username}' נוצר בהצלחה (תפקיד: {roles.role_label(role)}).", "success")
             return redirect(url_for("users.list_users"))
         except sqlite3.IntegrityError:
             flash(f"שם המשתמש '{username}' כבר קיים.", "error")
 
-    return render_template("users/new.html", roles=[roles.ADMIN, roles.USER])
+    return render_template("users/new.html", roles=roles.ASSIGNABLE_ROLES, default_role=roles.SALES)
 
 
 @bp.route("/<int:user_id>/edit", methods=["GET", "POST"])
@@ -124,9 +136,12 @@ def edit_user(user_id):
                 get_repos().users.update_username(user_id, username)
             except sqlite3.IntegrityError:
                 flash(f"שם המשתמש '{username}' כבר קיים.", "error")
-                return render_template("users/edit.html", user=user, roles=[roles.ADMIN, roles.USER])
+                return render_template("users/edit.html", user=user, roles=_role_choices(user))
 
-        if role:
+        if role and role in _role_choices(user):
+            if user["role"] == roles.ADMIN and role != roles.ADMIN and _admin_count() <= 1:
+                flash("חייב להישאר לפחות משתמש אחד בתפקיד בעלים.", "error")
+                return render_template("users/edit.html", user=user, roles=_role_choices(user))
             get_repos().users.update_role(user_id, role)
         if password:
             get_repos().users.update_password(user_id, password)
@@ -135,7 +150,7 @@ def edit_user(user_id):
         flash(f"המשתמש '{username or user['username']}' עודכן בהצלחה.", "success")
         return redirect(url_for("users.list_users"))
 
-    return render_template("users/edit.html", user=user, roles=[roles.ADMIN, roles.USER])
+    return render_template("users/edit.html", user=user, roles=_role_choices(user))
 
 
 @bp.route("/<int:user_id>/delete", methods=["POST"])

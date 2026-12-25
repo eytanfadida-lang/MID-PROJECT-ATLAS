@@ -49,7 +49,7 @@
                 <a href="{{ url_for('customers.detail', customer_id=a.customer_id|int) }}" class="btn btn-ghost btn-sm">כרטיס לקוח</a>
                 {% endif %}
                 <a href="{{ url_for('appointments.edit', id_client=a.id_client) }}" class="btn btn-ghost btn-sm">עריכה</a>
-                {% if current_user.role == ROLE_ADMIN %}
+                {% if has_perm('manage_appointments') %}
                 <form method="post" action="{{ url_for('appointments.delete', id_client=a.id_client) }}"
                       onsubmit="return confirm('האם אתה בטוח שברצונך למחוק את התור?');">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

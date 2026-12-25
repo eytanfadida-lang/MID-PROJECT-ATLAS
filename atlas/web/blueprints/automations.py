@@ -3,7 +3,8 @@ import re
 from flask import Blueprint, render_template, redirect, url_for, flash, abort, request, jsonify
 
 from atlas.data.context import get_repos
-from atlas.core.auth import admin_required
+from atlas.core.auth import capability_required
+from atlas.core.roles import CAP_MARKETING
 from atlas.automations.engine import SCHEDULE_TYPES, DYNAMIC_AUDIENCE_SOURCES
 from atlas.automations.extra_audiences import AUDIENCE_SPECS, parse_params as parse_audience_params
 from atlas.automations import presentation
@@ -425,7 +426,7 @@ def _parse_generic_schedule(form):
 # כאן אלא נטענים ב-fetch רק כשפותחים כרטיס (card_body) - כך העמוד קל, ולא פונה למטא בשביל
 # רשימת התבניות בכל טעינה
 @bp.route("/")
-@admin_required
+@capability_required(CAP_MARKETING)
 def list_automations():
     repos = get_repos()
     automations = repos.automations.get_all()
@@ -441,7 +442,7 @@ def list_automations():
 
 # גוף כרטיס של אוטומציה אחת (כל טפסי העריכה) - נטען ב-fetch בפתיחת הכרטיס
 @bp.route("/<int:automation_id>/body")
-@admin_required
+@capability_required(CAP_MARKETING)
 def card_body(automation_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -533,7 +534,7 @@ def _first_message_step(repos, automation_id):
 
 
 @bp.route("/<int:automation_id>/switch", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def set_switch(automation_id):
     which = request.form.get("which")
     value = request.form.get("value") == "1"
@@ -548,7 +549,7 @@ def set_switch(automation_id):
 
 
 @bp.route("/<int:automation_id>/duplicate", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def duplicate_automation(automation_id):
     new_id = get_repos().automations.duplicate_automation(automation_id)
     if new_id is None:
@@ -559,7 +560,7 @@ def duplicate_automation(automation_id):
 
 # שליחת בדיקה של נוסח אחד למספר של הסטודיו, עם ערכי דוגמה (לא נרשמת ביומן ההרצות)
 @bp.route("/<int:automation_id>/send-test/<int:index>", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def send_test(automation_id, index):
     from atlas.integrations.whatsapp.customer_assistant import OWNER_WHATSAPP_NUMBER
 
@@ -593,7 +594,7 @@ def send_test(automation_id, index):
 # שמירת נוסח מהעורך (העיפרון). index 0 = הנוסח הראשי, 1.. = נוסחים נוספים, index חדש = הוספת נוסח.
 # בתבנית מטא: התבנית הקיימת נערכת (וחוזרת לאישור), ונוסח חדש נוצר כתבנית חדשה שממתינה לאישור
 @bp.route("/<int:automation_id>/message/<int:index>", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def save_message(automation_id, index):
     repos = get_repos()
     step = _first_message_step(repos, automation_id)
@@ -655,7 +656,7 @@ def save_message(automation_id, index):
 
 
 @bp.route("/<int:automation_id>/message/<int:index>/delete", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def delete_message(automation_id, index):
     repos = get_repos()
     step = _first_message_step(repos, automation_id)
@@ -671,7 +672,7 @@ def delete_message(automation_id, index):
 
 # חלון "עריכה": הודעה קבועה/רנדומלית + המספר שממנו נשלח
 @bp.route("/<int:automation_id>/messages-settings", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def save_messages_settings(automation_id):
     repos = get_repos()
     step = _first_message_step(repos, automation_id)
@@ -689,7 +690,7 @@ def save_messages_settings(automation_id):
 
 # חלון "הגדרות": שם, קהל ותזמון (לאוטומציה מתוזמנת), ומתגי חד-פעמית / בלאקליסט זמני / עדכונים
 @bp.route("/<int:automation_id>/settings", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def save_settings(automation_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -729,7 +730,7 @@ def save_settings(automation_id):
 
 # תוכן לשונית "נמענים" של אוטומציה אחת - נטען ב-fetch רק כשפותחים את הלשונית, ולא בכל טעינת עמוד
 @bp.route("/<int:automation_id>/recipients-panel")
-@admin_required
+@capability_required(CAP_MARKETING)
 def recipients_panel(automation_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -740,7 +741,7 @@ def recipients_panel(automation_id):
 
 
 @bp.route("/new", methods=["GET", "POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def new_automation():
     repos = get_repos()
     if request.method == "POST":
@@ -784,7 +785,7 @@ def _back_to_list(automation_id):
 
 
 @bp.route("/<int:automation_id>/schedule/edit", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def edit_schedule(automation_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -810,7 +811,7 @@ def edit_schedule(automation_id):
 # ב-list.html) - הסרת יום הופכת את זה ל-weekly עם שאר הימים. לא מאפשרת להשאיר רשימה ריקה
 # (אין טעם באוטומציה שלא שולחת באף יום) - הקליק האחרון שהיה מכבה את כל הימים נדחה
 @bp.route("/<int:automation_id>/toggle-weekday/<int:day>", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def toggle_weekday(automation_id, day):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -847,7 +848,7 @@ def toggle_weekday(automation_id, day):
 # משנה רק time_of_day. בודקת עקביות מול stage_time קיים (אם יש) - אותו כלל כמו בטופס המלא
 # (_parse_schedule_form): זמן ה"הורדה" חייב להיות לפני זמן השליחה
 @bp.route("/<int:automation_id>/set-time", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def set_time(automation_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -872,7 +873,7 @@ def set_time(automation_id):
 
 
 @bp.route("/<int:automation_id>/recipients/add", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def add_recipient(automation_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -893,7 +894,7 @@ def add_recipient(automation_id):
 # ייבוא נמענים בכמות מקובץ CSV/Excel (עמודות "שם מלא"/"טלפון", או full_name/phone) - אותו
 # דפוס בדיוק כמו ייבוא לידים (leads.py), ראו atlas/services/automation_recipient_bulk_import.py
 @bp.route("/<int:automation_id>/recipients/import", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def import_recipients(automation_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -927,7 +928,7 @@ def import_recipients(automation_id):
 
 
 @bp.route("/<int:automation_id>/recipients/<int:recipient_id>/delete", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def remove_recipient(automation_id, recipient_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -940,14 +941,14 @@ def remove_recipient(automation_id, recipient_id):
 
 # בלאקליסט גלובלי - עמוד נפרד (לא פר-אוטומציה), ראו atlas/data/automation_db.py
 @bp.route("/blacklist")
-@admin_required
+@capability_required(CAP_MARKETING)
 def blacklist():
     entries = get_repos().automations.get_global_blacklist()
     return render_template("automations/blacklist.html", entries=entries)
 
 
 @bp.route("/blacklist/add", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def add_to_blacklist():
     phone = request.form.get("phone", "").strip()
     full_name = request.form.get("full_name", "").strip()
@@ -960,7 +961,7 @@ def add_to_blacklist():
 
 
 @bp.route("/blacklist/<int:blacklist_id>/delete", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def remove_from_blacklist(blacklist_id):
     get_repos().automations.remove_from_global_blacklist(blacklist_id)
     flash("המספר הוסר מהבלאקליסט.", "success")
@@ -968,7 +969,7 @@ def remove_from_blacklist(blacklist_id):
 
 
 @bp.route("/<int:automation_id>/steps/<int:step_id>/edit", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def edit_step(automation_id, step_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -1002,7 +1003,7 @@ def edit_step(automation_id, step_id):
 
 
 @bp.route("/<int:automation_id>/delete", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def delete_automation(automation_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)
@@ -1017,7 +1018,7 @@ def delete_automation(automation_id):
 
 
 @bp.route("/<int:automation_id>/toggle", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def toggle_automation(automation_id):
     repos = get_repos()
     automation = repos.automations.get_by_id(automation_id)

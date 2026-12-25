@@ -5,6 +5,7 @@ import sqlite3
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, send_file
 
 from atlas.data.context import get_repos
+from atlas.core import roles
 from atlas.core.auth import login_required, admin_required, permission_required, PERMISSION_MANAGE_LEADS
 from atlas.settings import CHANNELS, LEAD_UPDATABLE_FIELDS, CONVERTED_STATUS, BRANCHES
 from atlas.services.lead_bulk_import import import_leads_from_file
@@ -64,15 +65,15 @@ def list_leads():
     else:
         df = repos.leads.get_all()
 
-    if show_my_only and current_user and current_user.get("role") != "admin":
-        df = df[df["assigned_user"].fillna("") == current_username]
-    elif current_user and current_user.get("role") != "admin":
+    # בעלים/מנהל/מכירות רואות את כל הלידים (עם אפשרות "רק שלי"); משתמשת ותיקה (user) - רק ששויכו אליה
+    sees_all = roles.can(current_user, roles.CAP_ALL_LEADS)
+    if current_user and (show_my_only or not sees_all):
         df = df[df["assigned_user"].fillna("") == current_username]
 
     all_leads = repos.leads.get_all()
     # מספרי הלשוניות לפי סטטוס - על אותה קבוצה שהמשתמשת רשאית לראות (אדמין: הכל; אחרת: רק ששויכו אליה)
     visible_leads = all_leads
-    if current_user and current_user.get("role") != "admin":
+    if current_user and not sees_all:
         visible_leads = all_leads[all_leads["assigned_user"].fillna("") == current_username]
     status_counts = visible_leads["status"].fillna("").value_counts().to_dict()
     all_phone_counts = all_leads["phone"].fillna("").astype(str).str.strip()

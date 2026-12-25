@@ -2,7 +2,8 @@ import re
 
 from flask import Blueprint, render_template, redirect, url_for, flash, request
 
-from atlas.core.auth import admin_required
+from atlas.core.auth import capability_required
+from atlas.core.roles import CAP_MARKETING
 from atlas.integrations.whatsapp import bot as whatsapp_bot
 
 # עמוד ליצירה/מעקב של תבניות הודעת וואטסאפ מאושרות מראש - בניגוד לטקסט חופשי (ראו
@@ -24,7 +25,7 @@ _STATUS_LABELS = {
 
 
 @bp.route("/")
-@admin_required
+@capability_required(CAP_MARKETING)
 def list_templates():
     config = whatsapp_bot.CUSTOMER_BOT
     error = None
@@ -43,7 +44,7 @@ def list_templates():
 
 
 @bp.route("/new", methods=["POST"])
-@admin_required
+@capability_required(CAP_MARKETING)
 def create_template():
     config = whatsapp_bot.CUSTOMER_BOT
     name = request.form.get("name", "").strip().lower()

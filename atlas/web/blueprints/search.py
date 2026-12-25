@@ -38,14 +38,15 @@ def results():
     query = (request.args.get("q") or "").strip()
     digits = _digits(query)
     user = session.get("user") or {}
-    is_admin = user.get("role") == roles.ADMIN
+    sees_all_leads = roles.can(user, roles.CAP_ALL_LEADS)
+    sees_chats = roles.can(user, roles.CAP_BOT)
     leads, customers, chats = [], [], []
 
     if len(query) >= MIN_QUERY_LENGTH:
         repos = get_repos()
 
         lead_df = repos.leads.get_all()
-        if not is_admin:
+        if not sees_all_leads:
             lead_df = lead_df[lead_df["assigned_user"].fillna("") == user.get("username", "")]
         for record in lead_df.to_dict("records"):
             if _matches(query, digits, record.get("full_name"), record.get("phone")):
@@ -55,7 +56,7 @@ def results():
             if _matches(query, digits, record.get("name"), record.get("phone"), record.get("email")):
                 customers.append(record)
 
-        if is_admin:
+        if sees_chats:
             conversations = repos.customer_bot_messages.with_last_bodies(_with_names(
                 _with_number_labels(repos.customer_bot_messages.get_conversation_summaries(), repos), repos
             ))
@@ -65,5 +66,5 @@ def results():
     return render_template(
         "search/results.html", query=query, too_short=0 < len(query) < MIN_QUERY_LENGTH, totals=totals,
         leads=leads[:MAX_PER_GROUP], customers=customers[:MAX_PER_GROUP], chats=chats[:MAX_PER_GROUP],
-        total_all=sum(totals.values()), is_admin=is_admin,
+        total_all=sum(totals.values()), is_admin=sees_chats,
     )

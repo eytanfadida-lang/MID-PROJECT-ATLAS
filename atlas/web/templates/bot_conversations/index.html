@@ -73,10 +73,11 @@
      data-list-url="{{ url_for('bot_conversations.quick_replies') }}"
      data-save-url="{{ url_for('bot_conversations.save_quick_reply') }}"
      data-category-url="{{ url_for('bot_conversations.add_quick_reply_category') }}"
-     data-base-url="{{ url_for('bot_conversations.list_conversations') }}quick-replies/">
+     data-base-url="{{ url_for('bot_conversations.list_conversations') }}quick-replies/"
+     data-can-edit="{{ '1' if can('edit_quick_replies') else '' }}">
     <div class="qr-head">
         <strong>תגובות מהירות</strong>
-        <button type="button" class="btn btn-ghost btn-sm" id="qr-new">+ הוספת תגובה חדשה</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="qr-new"{% if not can('edit_quick_replies') %} hidden{% endif %}>+ הוספת תגובה חדשה</button>
         <button type="button" class="qr-close" id="qr-close" aria-label="סגירה">✕</button>
     </div>
     <div class="qr-view" id="qr-list-view">
@@ -1036,6 +1037,8 @@
     var qrData = { replies: [], categories: [] };
     var qrTab = 'all';
     var qrLoaded = false;
+    // מכירות משתמשת בתגובות אבל לא עורכת את הספרייה המשותפת (ראו CAP_EDIT_QUICK_REPLIES)
+    var qrCanEdit = qr.dataset.canEdit === '1';
     function qrPost(url, fields) {
         var body = fields instanceof FormData ? fields : new URLSearchParams(fields || {});
         body.set('csrf_token', app.dataset.csrf);
@@ -1072,7 +1075,7 @@
             qrPost(qr.dataset.categoryUrl, { name: name }).then(function (d) { qrData = d; qrTab = 'cat:' + name; qrRender(); })
                 .catch(function (e) { alert(e.message); });
         });
-        tabs.appendChild(add);
+        if (qrCanEdit) tabs.appendChild(add);
 
         var q = document.getElementById('qr-search').value.trim().toLowerCase();
         var items = document.getElementById('qr-items');
@@ -1099,7 +1102,7 @@
                 e.stopPropagation();
                 qrPost(qr.dataset.baseUrl + r.id + '/favorite', { favorite: r.favorite ? '0' : '1' }).then(function (d) { qrData = d; qrRender(); });
             });
-            top.appendChild(star);
+            if (qrCanEdit) top.appendChild(star);
             card.appendChild(top);
             var urls = r.image_urls || [];
             if (urls.length) {
@@ -1127,8 +1130,10 @@
                 if (!confirm('למחוק את התגובה "' + r.title + '"?')) return;
                 qrPost(qr.dataset.baseUrl + r.id + '/delete').then(function (d) { qrData = d; qrRender(); });
             });
-            actions.appendChild(edit);
-            actions.appendChild(del);
+            if (qrCanEdit) {
+                actions.appendChild(edit);
+                actions.appendChild(del);
+            }
             card.appendChild(actions);
             function use() { qrInsert(r.body, r.image_urls || []); }
             card.addEventListener('click', use);
@@ -1172,7 +1177,7 @@
     function qrShow(view) {
         document.getElementById('qr-list-view').hidden = view !== 'list';
         document.getElementById('qr-form').hidden = view !== 'form';
-        document.getElementById('qr-new').hidden = view !== 'list';
+        document.getElementById('qr-new').hidden = view !== 'list' || !qrCanEdit;
     }
     function qrOpenForm(r) {
         var f = document.getElementById('qr-form');

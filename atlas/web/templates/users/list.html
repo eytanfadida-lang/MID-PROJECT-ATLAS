@@ -27,7 +27,7 @@
                     <span class="cust-name">{{ u.username }}</span>
                 </a>
             </td>
-            <td data-label="תפקיד"><span class="badge {{ role_badge_class(u.role) }}">{{ u.role }}</span></td>
+            <td data-label="תפקיד"><span class="badge {{ role_badge_class(u.role) }}">{{ role_label(u.role) }}</span></td>
             <td class="cust-muted" data-label="מזהה">{{ u.id }}</td>
             <td class="automations-row-actions">
                 <div class="cust-actions">

@@ -7,6 +7,8 @@ from atlas.services import time_utils
 
 ROLE_BADGE_CLASSES = {
     "admin": "badge-red",
+    "manager": "badge-blue",
+    "sales": "badge-green",
     "user": "badge-gray",
 }
 

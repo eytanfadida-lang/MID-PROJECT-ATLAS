@@ -1,7 +1,10 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 
 from atlas.data.context import get_repos
-from atlas.core.auth import login_required, admin_required, permission_required, PERMISSION_MANAGE_CUSTOMERS
+from atlas.core.auth import (
+    login_required, admin_required, permission_required, capability_required, PERMISSION_MANAGE_CUSTOMERS,
+)
+from atlas.core.roles import CAP_EDIT_CUSTOMERS
 from atlas.settings import MEMBERSHIP_PLANS
 from atlas.core.view_utils import to_records
 
@@ -16,7 +19,7 @@ def list_customers():
 
 
 @bp.route("/new", methods=["GET", "POST"])
-@login_required
+@capability_required(CAP_EDIT_CUSTOMERS)
 def new_customer():
     if request.method == "POST":
         repos = get_repos()
@@ -55,7 +58,7 @@ def detail(customer_id):
 
 
 @bp.route("/<int:customer_id>/invoices", methods=["POST"])
-@login_required
+@capability_required(CAP_EDIT_CUSTOMERS)
 def create_invoice(customer_id):
     repos = get_repos()
     if repos.customers.get_by_id(customer_id) is None:
@@ -74,7 +77,7 @@ def create_invoice(customer_id):
 
 
 @bp.route("/<int:customer_id>/membership", methods=["POST"])
-@login_required
+@capability_required(CAP_EDIT_CUSTOMERS)
 def purchase_membership(customer_id):
     repos = get_repos()
     if repos.customers.get_by_id(customer_id) is None:
@@ -94,7 +97,7 @@ def purchase_membership(customer_id):
 
 
 @bp.route("/<int:customer_id>/link-appointment", methods=["POST"])
-@login_required
+@capability_required(CAP_EDIT_CUSTOMERS)
 def link_appointment(customer_id):
     repos = get_repos()
     if repos.customers.get_by_id(customer_id) is None:

@@ -6,7 +6,8 @@ from flask import Blueprint, current_app, render_template, redirect, url_for, re
 from werkzeug.utils import secure_filename
 
 from atlas.data.context import get_repos
-from atlas.core.auth import admin_required
+from atlas.core.auth import capability_required
+from atlas.core.roles import CAP_BOT, CAP_EDIT_QUICK_REPLIES
 from atlas.services import linked_whatsapp
 from atlas.services.phone_utils import normalize_phone, to_whatsapp_format
 from atlas.integrations.arbox import client as arbox_client
@@ -113,7 +114,7 @@ def _list_context(conversations, repos):
 
 
 @bp.route("/")
-@admin_required
+@capability_required(CAP_BOT)
 def list_conversations():
     repos = get_repos()
     conversations = _with_number_labels(repos.customer_bot_messages.get_conversation_summaries(), repos)
@@ -130,7 +131,7 @@ def list_conversations():
 # חתימת המצב הנוכחית של כל השיחות - העמוד בודק אותה כל כמה שניות ורענן את עצמו רק כשהיא
 # משתנה (ראו הסקריפט ב-bot_conversations/index.html). שאילתה זולה, בלי חיפוש בקאש Arbox
 @bp.route("/_state")
-@admin_required
+@capability_required(CAP_BOT)
 def poll_state():
     return jsonify(signature=get_repos().customer_bot_messages.get_state_signature())
 
@@ -146,13 +147,13 @@ def _quick_replies_payload(repos):
 
 
 @bp.route("/quick-replies")
-@admin_required
+@capability_required(CAP_BOT)
 def quick_replies():
     return _quick_replies_payload(get_repos())
 
 
 @bp.route("/quick-replies/save", methods=["POST"])
-@admin_required
+@capability_required(CAP_EDIT_QUICK_REPLIES)
 def save_quick_reply():
     repos = get_repos()
     title = (request.form.get("title") or "").strip()[:QUICK_REPLY_TITLE_MAX]
@@ -173,7 +174,7 @@ def save_quick_reply():
 
 
 @bp.route("/quick-replies/<int:reply_id>/favorite", methods=["POST"])
-@admin_required
+@capability_required(CAP_EDIT_QUICK_REPLIES)
 def favorite_quick_reply(reply_id):
     repos = get_repos()
     repos.quick_replies.set_favorite(reply_id, request.form.get("favorite") == "1")
@@ -181,7 +182,7 @@ def favorite_quick_reply(reply_id):
 
 
 @bp.route("/quick-replies/<int:reply_id>/delete", methods=["POST"])
-@admin_required
+@capability_required(CAP_EDIT_QUICK_REPLIES)
 def delete_quick_reply(reply_id):
     repos = get_repos()
     quick_reply_images.delete_reply(repos, reply_id)
@@ -189,7 +190,7 @@ def delete_quick_reply(reply_id):
 
 
 @bp.route("/quick-replies/categories", methods=["POST"])
-@admin_required
+@capability_required(CAP_EDIT_QUICK_REPLIES)
 def add_quick_reply_category():
     repos = get_repos()
     name = (request.form.get("name") or "").strip()[:QUICK_REPLY_TITLE_MAX]
@@ -203,7 +204,7 @@ def add_quick_reply_category():
 # וגם מכפתור בראש השיחה (טופס רגיל, חוזרת לרשימה - לא לשיחה עצמה, אחרת פתיחתה הייתה מסמנת
 # אותה מיד כנקראת שוב)
 @bp.route("/<phone>/mark-unread", methods=["POST"])
-@admin_required
+@capability_required(CAP_BOT)
 def mark_unread(phone):
     done = get_repos().customer_bot_messages.mark_unread(phone)
     if request.headers.get("X-Requested-With") == "fetch":
@@ -217,7 +218,7 @@ def mark_unread(phone):
 # אותה מוואטסאפ של הלקוחה - ל-Cloud API אין אפשרות למחוק הודעה שכבר נשלחה. נקראת ב-fetch מהעמוד
 # (מחזירה כמה הודעות נשארו בשיחה, כדי שהעמוד יחזור לרשימה אם נמחקה האחרונה)
 @bp.route("/<phone>/messages/<int:message_id>/delete", methods=["POST"])
-@admin_required
+@capability_required(CAP_BOT)
 def delete_message(phone, message_id):
     remaining = get_repos().customer_bot_messages.delete_message(phone, message_id)
     if request.headers.get("X-Requested-With") == "fetch":
@@ -236,7 +237,7 @@ def delete_message(phone, message_id):
 # ללקוחה (בועה נפרדת, לא מחליפה את המקורית), כדי שהיא בכל זאת תראה את השינוי. להודעות
 # **נכנסות** (מה שהלקוחה כתבה) אין שום שליחה - רק עריכת התיעוד אצלנו (אין טעם "לתקן" אותה)
 @bp.route("/<phone>/messages/<int:message_id>/edit", methods=["POST"])
-@admin_required
+@capability_required(CAP_BOT)
 def edit_message(phone, message_id):
     new_body = (request.form.get("body") or "").strip()
     repos = get_repos()
@@ -275,7 +276,7 @@ def edit_message(phone, message_id):
 # ממשיך לתעד הודעות נכנסות ביומן (כדי שהשיחה תישאר שלמה) אבל לא שולח שום תגובה אוטומטית,
 # כולל לא ה-fallback הרגיל של "אני יכול לקרוא רק טקסט" (ראו whatsapp_customer_webhook)
 @bp.route("/<phone>/bot-pause", methods=["POST"])
-@admin_required
+@capability_required(CAP_BOT)
 def toggle_bot_pause(phone):
     repos = get_repos()
     paused = not repos.customer_bot_messages.is_bot_paused(phone)
@@ -386,7 +387,7 @@ def get_arbox_profile_link(phone):
 
 
 @bp.route("/<phone>/arbox-profile")
-@admin_required
+@capability_required(CAP_BOT)
 def arbox_profile(phone):
     link = get_arbox_profile_link(phone)
     if not link:
@@ -409,7 +410,7 @@ def _thread_fragment_response(repos, phone, messages):
 
 
 @bp.route("/<phone>")
-@admin_required
+@capability_required(CAP_BOT)
 def view_conversation(phone):
     repos = get_repos()
     # לסמן כ"נקרא" לפני שמביאים את רשימת השיחות - כדי שהשיחה הנוכחית כבר תוצג כנקראת
@@ -479,7 +480,7 @@ def _reply_failed(phone, message, status=400):
 
 
 @bp.route("/<phone>/reply", methods=["POST"])
-@admin_required
+@capability_required(CAP_BOT)
 def reply(phone):
     body = request.form.get("body", "").strip()
     # אפשר כמה קבצים (למשל תגובה מהירה עם כמה תמונות): כל קובץ נשלח כהודעה נפרדת, והטקסט - ככיתוב

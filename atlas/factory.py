@@ -125,12 +125,12 @@ def _nav_counts():
     counts = {"nav_unread_chats": 0, "nav_new_leads": 0}
     try:
         repos = db_context.get_repos()
-        if user.get("role") == roles.ADMIN:
+        if roles.can(user, roles.CAP_BOT):
             counts["nav_unread_chats"] = repos.customer_bot_messages.count_unread_conversations()
         statuses = repos.lead_statuses.get_names()
         if statuses:
             # משתמשת רגילה רואה בעמוד הלידים רק לידים ששויכו אליה - המספר בתגית חייב להתאים לרשימה
-            assignee = None if user.get("role") == roles.ADMIN else user.get("username", "")
+            assignee = None if roles.can(user, roles.CAP_ALL_LEADS) else user.get("username", "")
             counts["nav_new_leads"] = repos.leads.count_by_status(statuses[0], assigned_user=assignee)
     except Exception:  # noqa: BLE001
         pass
@@ -179,14 +179,15 @@ def _dashboard_charts(repos, is_admin, username, days):
     }
 
 
-def _dashboard_data(repos, is_admin, username="", days=30):
+def _dashboard_data(repos, is_admin, username="", days=30, show_chats=None):
     """הנתונים ללוח היום: תורי היום לפי שעה, שיחות שמחכות לתשובה (למנהלת), ולידים חדשים."""
     today = repos.appointments.get_today()
     today_records = to_records(today.sort_values("appointment_time")) if not today.empty else []
 
     waiting = []
     waiting_count = 0
-    if is_admin:
+    # is_admin כאן = רואה את כל הלידים; show_chats = רשאית לשיחות הבוט (ברירת מחדל: כמו is_admin, לתאימות)
+    if is_admin if show_chats is None else show_chats:
         unread = [c for c in repos.customer_bot_messages.get_conversation_summaries() if c["unread"]]
         waiting_count = len(unread)
         for conversation in repos.customer_bot_messages.with_last_bodies(unread[:5]):
@@ -263,6 +264,24 @@ def create_app():
         if session.get("user") is not None and not session.permanent:
             session.permanent = True
 
+    @app.before_request
+    def refresh_session_role():
+        # התפקיד וההרשאות נטענים מחדש מבסיס הנתונים בכל בקשה: שינוי תפקיד (או מחיקת משתמש) חל מיד,
+        # בלי לחכות שהעובדת תתנתק ותתחבר (ה-session נשמר עד 30 יום)
+        session_user = session.get("user")
+        if session_user is None or request.endpoint == "static":
+            return
+        try:
+            fresh = db_context.get_repos().users.get_by_id(session_user["id"])
+        except Exception:  # noqa: BLE001 - תקלה בקריאה לא מנתקת אף אחת
+            return
+        if fresh is None:
+            session.clear()
+            return
+        updated = {"username": fresh["username"], "role": fresh["role"], "permissions": fresh.get("permissions", [])}
+        if any(session_user.get(key) != value for key, value in updated.items()):
+            session["user"] = {**session_user, **updated}
+
     db_context.init_app(app)
 
     app.register_blueprint(auth_bp)
@@ -335,6 +354,10 @@ def create_app():
             "current_user": current_user(),
             "ROLE_ADMIN": roles.ADMIN,
             "ROLE_USER": roles.USER,
+            # הרשאות בתבניות: can('bot') / has_perm('manage_leads') - ראו core/roles.py
+            "can": lambda capability: roles.can(current_user(), capability),
+            "has_perm": lambda permission: roles.has_permission(current_user(), permission),
+            "role_label": roles.role_label,
             "asset_version": _static_asset_version(app),
             **_lazy_nav_counts(),
         }
@@ -368,7 +391,8 @@ def create_app():
         return render_template(
             "dashboard.html",
             **_dashboard_data(
-                repos, current_user().get("role") == roles.ADMIN, current_user().get("username", ""),
+                repos, roles.can(current_user(), roles.CAP_ALL_LEADS), current_user().get("username", ""),
+                show_chats=roles.can(current_user(), roles.CAP_BOT),
                 days=days if (days := request.args.get("days", type=int)) in (7, 30, 90) else 30,
             ),
         )

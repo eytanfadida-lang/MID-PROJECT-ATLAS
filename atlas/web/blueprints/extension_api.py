@@ -43,6 +43,11 @@ def _is_admin():
     return g.api_user.get("role") == roles.ADMIN
 
 
+# עריכת ספריית התגובות המהירות המשותפת - בעלים ומנהל/ת (ראו CAP_EDIT_QUICK_REPLIES)
+def _can_edit_quick_replies():
+    return roles.can(g.api_user, roles.CAP_EDIT_QUICK_REPLIES)
+
+
 def _phone_or_400(raw):
     phone = normalize_phone(raw or "")
     if not phone:
@@ -340,14 +345,14 @@ def _quick_replies_payload(repos):
         ok=True,
         replies=repos.quick_replies.get_all(),
         categories=repos.quick_replies.get_categories(),
-        can_edit=_is_admin(),
+        can_edit=_can_edit_quick_replies(),
     )
 
 
 # עריכה של הספרייה המשותפת (יצירה/עריכה/מחיקה/מועדפים/קטגוריות) - רק למנהלת, כמו בעמוד שיחות
 # הבוט (שם admin_required). עובדת רגילה יכולה להשתמש בתגובות, לא לשנות אותן לכולן
 def _require_admin():
-    if not _is_admin():
+    if not _can_edit_quick_replies():
         abort(403)
 
 
