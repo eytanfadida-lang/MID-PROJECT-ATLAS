@@ -350,6 +350,12 @@ class AutomationDB:
             conn, "חזרה למנויות ינואר-יולי 26 - מנה 2 - 21.12.26", ".winback_expired_h1_21dec_recipients.json",
             "member_longtime_winback", "2026-12-21T08:30",
         )
+        # 27.12.26: מנויות שהמנוי שלהן הסתיים בין 1.7.26 ל-1.12.26 ולא פעילות היום (365, שורה לכל טלפון),
+        # בלי מי שכבר קיבלה את הקמפיין של 20-21.12. רשימת ההחרגה מסוננת בזמן השליחה
+        self._seed_template_list_campaign(
+            conn, "חזרה למנויות יולי-דצמבר 26 - 27.12.26", ".winback_expired_h2_27dec_recipients.json",
+            "member_longtime_winback", "2026-12-27T08:30",
+        )
         self._seed_trial_followup_automations(conn)
         self._seed_upgrade360_catalog(conn)
         self._apply_blacklist_additions(conn)
