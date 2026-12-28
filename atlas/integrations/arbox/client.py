@@ -113,6 +113,16 @@ def load_location_branch_map():
         return {}
 
 
+# שמות הסניפים לפי location_id של Arbox - הקובץ arbox_location_map.json גובר; זה גיבוי אם הוא חסר בשרת
+DEFAULT_BRANCHES = {"856": "קרית מוצקין", "857": "טירת הכרמל", "858": "טירת הכרמל"}
+
+
+# שם הסניף ל-location_id (מהקאש של Arbox), או None אם לא ידוע
+def branch_name(location_id):
+    branches = {**DEFAULT_BRANCHES, **{str(k): v for k, v in load_location_branch_map().items()}}
+    return branches.get(str(location_id or "")) or None
+
+
 # GET ל-Arbox עם המתנה וניסיון חוזר כשהיא עונה 429 ("יותר מדי בקשות") - מאומת בייצור (16/11/26):
 # הסנכרון שולח כ-60 בקשות בריצה, ופעם אחת נתקל ב-429 באמצע. מכבדים Retry-After אם נשלח
 def _get_with_retry(url, api_key, params, attempts=3):

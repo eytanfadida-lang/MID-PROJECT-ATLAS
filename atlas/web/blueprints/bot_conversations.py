@@ -286,10 +286,6 @@ def toggle_bot_pause(phone):
     return redirect(url_for("bot_conversations.view_conversation", phone=phone))
 
 
-# שמות הסניפים לפי location_id של Arbox - הקובץ arbox_location_map.json גובר; זה גיבוי אם הוא חסר בשרת
-_DEFAULT_BRANCHES = {"856": "קרית מוצקין", "857": "טירת הכרמל", "858": "טירת הכרמל"}
-
-
 def _age(birthday):
     try:
         born = datetime.date.fromisoformat(str(birthday)[:10])
@@ -305,11 +301,10 @@ def _customer_info(repos, phone):
     member = repos.arbox_member_cache.get_details_by_phone(phone)
     info = {"phone": normalize_phone(phone) or phone, "member": member, "lead": None, "visits": None}
     if member:
-        branches = {**_DEFAULT_BRANCHES, **{str(k): v for k, v in arbox_client.load_location_branch_map().items()}}
         end = member.get("membership_end_date") or ""
         info.update(
             full_name=f"{member['first_name']} {member['last_name']}".strip(),
-            branch=branches.get(str(member.get("location_id") or "")),
+            branch=arbox_client.branch_name(member.get("location_id")),
             age=_age(member.get("birthday")) if member.get("birthday") else None,
             # Arbox שומרת להוראת קבע תאריך סיום רחוק (למשל 2036) - מציגים "מתחדש" במקום תאריך מטעה
             recurring=bool(end[:4].isdigit() and int(end[:4]) >= datetime.date.today().year + 3),

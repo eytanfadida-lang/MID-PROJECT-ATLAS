@@ -8,7 +8,7 @@ from atlas.core.api_auth import token_required
 from atlas.data.context import get_repos
 from atlas.integrations.arbox import client as arbox_client
 from atlas.web.blueprints.bot_conversations import (
-    QUICK_REPLY_BODY_MAX, QUICK_REPLY_TITLE_MAX, _DEFAULT_BRANCHES, _age, _customer_info, get_arbox_profile_link,
+    QUICK_REPLY_BODY_MAX, QUICK_REPLY_TITLE_MAX, _age, _customer_info, get_arbox_profile_link,
 )
 from atlas.settings import BRANCHES
 from atlas.services.phone_utils import normalize_phone
@@ -60,11 +60,6 @@ def _lead_or_404(repos, lead_id):
     if lead is None:
         abort(404)
     return lead
-
-
-def _branch_name(location_id):
-    branches = {**_DEFAULT_BRANCHES, **{str(k): v for k, v in arbox_client.load_location_branch_map().items()}}
-    return branches.get(str(location_id or ""))
 
 
 @bp.errorhandler(400)
@@ -149,7 +144,7 @@ def lookup():
             arbox_contact.update(
                 full_name=f"{arbox_contact['first_name']} {arbox_contact['last_name']}".strip(),
                 role_label=ARBOX_ROLE_LABELS.get(arbox_contact["role"], arbox_contact["role"]),
-                branch=_branch_name(arbox_contact.get("location_id")),
+                branch=arbox_client.branch_name(arbox_contact.get("location_id")),
                 age=_age(arbox_contact["birthday"]) if arbox_contact.get("birthday") else None,
             )
 

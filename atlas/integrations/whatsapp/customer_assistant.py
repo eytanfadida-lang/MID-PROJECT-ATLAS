@@ -185,6 +185,11 @@ SYSTEM_PROMPT_TEMPLATE = """את/ה העוזר/ת הדיגיטלי/ת של הע�
 שם הפרופיל בוואטסאפ (אם ידוע, לא בהכרח השם האמיתי): {sender_name}
 התאריך היום: {today}
 
+- אם מופיע למעלה "הסניף שבו היא רשומה אצלנו" - זה הסניף שלה. כשהיא רוצה לקבוע אימון או שיעור ניסיון,
+  **אל תשאלי באיזה סניף נוח לה** - הניחי את הסניף שלה, צייני אותו בטבעיות ("בסניף <הסניף> 💛") והציגי רק
+  שיעורים מהסניף הזה. אם היא כותבת שהיא רוצה סניף אחר - עברי לסניף שביקשה. "הסניף שציינה כשפנתה" (ליד) -
+  אותו דבר, רק אשרי בקצרה במקום לשאול מחדש. כשהיא רושמת **חברה** - הסניף של החברה לא ידוע, שאלי כרגיל.
+
 ## מה מותר לך לעשות
 יש לך כלים לשליפת מידע אמיתי מהמערכת. **תמיד השתמש בהם** ואל תנחש לעולם.
 - הכלים מחזירים אך ורק את המידע של הלקוח שכותב לך כרגע. זה מובנה במערכת - אין דרך לבדוק מספר אחר.
@@ -298,6 +303,25 @@ def _build_system_prompt(caller_status, sender_name=None):
 # מזהה מי כותב לפי המספר המאומת מה-webhook (972... -> 0... באמצעות phone_utils בצד הקורא) -
 # אף פעם לא לפי טענה של המודל. משמש רק לבניית caller_status בשפה חופשית להקשר, לא כפרמטר כלי
 def _resolve_caller_status(repos, caller_phone):
+    # קודם Arbox (קאש מקומי, כולל לקוחות לשעבר): מי היא, האם המנוי פעיל, ובאיזה סניף היא רשומה -
+    # כדי שהבוט לא ישאל לקוחה קיימת/לשעבר "באיזה סניף נוח לך" כשזה כבר ידוע
+    member = repos.arbox_member_cache.get_details_by_phone(caller_phone)
+    if member:
+        name = f"{member['first_name']} {member['last_name']}".strip()
+        branch = arbox_client.branch_name(member.get("location_id"))
+        if member["active"]:
+            status = f"לקוחה עם מנוי פעיל בשם {name}."
+        else:
+            end = (member.get("membership_end_date") or "")[:10]
+            if end[:4].isdigit() and int(end[:4]) > datetime.date.today().year:
+                end = ""  # תאריך "רחוק" של הוראת קבע שבוטלה - לא תאריך סיום אמיתי
+            status = f"לקוחה לשעבר בשם {name}, אין לה כרגע מנוי פעיל" + (
+                f" (המנוי האחרון הסתיים ב-{end})." if end else "."
+            )
+        if branch:
+            status += f"\nהסניף שבו היא רשומה אצלנו: {branch}."
+        return status
+
     appointment_matches = repos.appointments.get_by_phone(caller_phone)
     if not appointment_matches.empty:
         name = appointment_matches.iloc[0]["name_of_client"]
@@ -305,8 +329,12 @@ def _resolve_caller_status(repos, caller_phone):
 
     lead_matches = repos.leads.get_by_phone(caller_phone)
     if not lead_matches.empty:
-        name = lead_matches.iloc[0]["full_name"]
-        return f"פנתה בעבר בשם {name}, עדיין לא רשומה כלקוחה."
+        lead = lead_matches.iloc[0]
+        status = f"פנתה בעבר בשם {lead['full_name']}, עדיין לא רשומה כלקוחה."
+        branch = str(lead.get("branch") or "").strip()
+        if branch:
+            status += f"\nהסניף שציינה כשפנתה: {branch}."
+        return status
 
     return "מספר לא מוכר במערכת - לא לקוחה קיימת ולא ליד קיים."
 
@@ -429,12 +457,13 @@ def _build_tool_executors(repos, caller_phone, last_user_text):
         return {"found": True, "results": records}
 
     def get_my_membership():
-        member = repos.arbox_member_cache.get_by_phone(caller_phone)
+        member = repos.arbox_member_cache.get_details_by_phone(caller_phone)
         if member is None:
             return {"found": False}
         return {
             "found": True,
             "active": member["active"],
+            "branch": arbox_client.branch_name(member.get("location_id")),
             "membership_start_date": member["membership_start_date"],
             "membership_end_date": member["membership_end_date"],
             "membership_type_name": member["membership_type_name"] or None,
