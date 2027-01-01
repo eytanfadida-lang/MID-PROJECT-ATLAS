@@ -1,0 +1,289 @@
+{# גוף כרטיס אוטומציה בסגנון Upgrade360 - נטען ב-fetch רק כשפותחים את הכרטיס (ראו card_body בבלופרינט).
+   מתגי הורדה/שליחה, הנוסח עם עיפרון לעריכה במקום, תצוגה בטלפון, שליחת בדיקה, וחלונות "עריכה" / "הגדרות" / "הרצות" #}
+{% set is_scheduled = a.trigger_type == 'scheduled' %}
+{% set is_message = a.steps and a.steps[0].action_type == 'send_whatsapp_message' %}
+{% set cfg = a.steps[0].action_config if a.steps else {} %}
+{% set opts = a.trigger_config or {} %}
+{% macro icon(name) %}<svg width="20" height="20" aria-hidden="true"><use href="#u-i-{{ name }}"/></svg>{% endmacro %}
+
+{% macro editor(index, text, mode) %}
+<div class="u-editor" hidden data-url="{{ url_for('automations.save_message', automation_id=a.id, index=index) }}">
+    <textarea rows="9" dir="auto">{{ text }}</textarea>
+    <div class="u-editor-tools">
+        <div class="u-pop-wrap">
+            <button type="button" title="אימוג'י" aria-label="הוספת אימוג'י" onclick="uTogglePop(this)">{{ icon('smile') }}</button>
+            <div class="u-pop u-pop-emoji" hidden>
+                {% for e in ['😊','🥰','❤️','💖','💪🏻','💪🏾','🙏🏻','🎉','🎂','🎁','🥳','✨','🔥','👉','✅','⭐','💃🏽','🌸','☺️','😍','👏🏻','🤩','📅','⏰'] %}
+                <button type="button" onclick="uInsert(this, '{{ e }}')">{{ e }}</button>
+                {% endfor %}
+            </div>
+        </div>
+        <div class="u-pop-wrap">
+            <button type="button" title="הוספת שדה" aria-label="הוספת שדה" onclick="uTogglePop(this)">{}</button>
+            <div class="u-pop u-pop-fields" hidden>
+                {% for label in field_choices %}
+                <button type="button" onclick="uInsert(this, '{{ '{' ~ label ~ '}' }}')">{{ label }}</button>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    {% if mode == 'template' %}
+    <p class="hint">זו תבנית מאושרת של מטא: שמירה שולחת את הנוסח לאישור מחדש (בדרך כלל דקות עד יום). מטא מאפשרת עריכה אחת ב-24 שעות לכל תבנית, ולא מקבלת שדה בתחילת ההודעה או בסופה.</p>
+    {% endif %}
+    <div class="u-editor-actions">
+        <button type="button" class="u-btn" onclick="uEditorCancel(this)">בטל</button>
+        <button type="button" class="u-btn u-btn-dark" onclick="uEditorSave(this, {{ a.id }})">{{ icon('check') }} עדכן הודעה</button>
+    </div>
+</div>
+{% endmacro %}
+
+{% macro message_box(m, in_dialog=False) %}
+<div class="u-msg" data-filled="{{ m.filled or m.shown }}">
+    <div class="u-msg-main">
+        {% if in_dialog %}<strong class="u-msg-title">מסר {{ m.index + 1 }}</strong>{% endif %}
+        <div class="u-msg-text">{{ m.shown }}</div>
+        {% if m.status and m.status != 'APPROVED' %}
+        <span class="u-tpl-status">{{ {'PENDING': 'ממתינה לאישור מטא', 'REJECTED': 'התבנית נדחתה במטא', 'PAUSED': 'התבנית מושהית במטא', 'DISABLED': 'התבנית מושבתת במטא', 'MISSING': 'התבנית לא נמצאה במטא'}.get(m.status, m.status) }}</span>
+        {% endif %}
+    </div>
+    <div class="u-msg-tools">
+        {% if m.editable %}<button type="button" title="עריכת הנוסח" aria-label="עריכת הנוסח" onclick="uEditorOpen(this)">{{ icon('edit') }}</button>{% endif %}
+        <button type="button" title="תצוגה בטלפון" aria-label="תצוגה בטלפון" onclick="uPhone(this)">{{ icon('phone') }}</button>
+        <button type="button" title="שליחת בדיקה למספר של הסטודיו" aria-label="שליחת בדיקה"
+                data-url="{{ url_for('automations.send_test', automation_id=a.id, index=m.index) }}" onclick="uSendTest(this)">{{ icon('send') }}</button>
+        {% if in_dialog and m.index > 0 %}
+        <button type="button" title="מחיקת הנוסח" aria-label="מחיקת הנוסח"
+                data-url="{{ url_for('automations.delete_message', automation_id=a.id, index=m.index) }}" onclick="uDeleteMessage(this, {{ a.id }})">{{ icon('trash') }}</button>
+        {% elif not in_dialog %}
+        <form method="post" action="{{ url_for('automations.delete_automation', automation_id=a.id) }}" data-name="{{ a.name }}"
+              onsubmit="return confirm('למחוק את האוטומציה “' + this.dataset.name + '”?\nהיא תיכבה, תיעלם מהרשימה, והודעות שעוד ממתינות לשליחה יבוטלו.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" title="מחיקת האוטומציה" aria-label="מחיקת האוטומציה">{{ icon('trash') }}</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+{% if m.editable %}{{ editor(m.index, m.shown if not m.shown.startswith('תבנית:') else '', m.mode) }}{% endif %}
+{% endmacro %}
+
+<div class="u-sub{{ '' if a.enabled else ' is-off' }}" data-id="{{ a.id }}">
+    <div class="u-sub-head">
+        <div class="u-sub-title">
+            <h4>{{ a.name }}</h4>
+            <button type="button" class="u-cond" title="לחיצה לעריכת התנאים" onclick="uDialog('u-settings-{{ a.id }}')">{{ a.when_text }}<span aria-hidden="true"> · </span>{{ a.who_text }}</button>
+        </div>
+        <div class="u-switches">
+            {% if is_scheduled %}
+            <div class="u-switch"><span>הורדה</span>
+                <button type="button" class="switch {{ 'on' if a.enabled else '' }}" role="switch" aria-checked="{{ 'true' if a.enabled else 'false' }}" aria-label="הורדה"
+                        title="שליפת רשימת הנמענות בשעת ההורדה" data-which="fetch" data-url="{{ url_for('automations.set_switch', automation_id=a.id) }}" onclick="uSwitch(this)"><span class="switch-knob"></span></button>
+            </div>
+            {% endif %}
+            <div class="u-switch"><span>שליחה</span>
+                <button type="button" class="switch {{ 'on' if a.enabled and a.send_enabled else '' }}" role="switch" aria-checked="{{ 'true' if a.enabled and a.send_enabled else 'false' }}" aria-label="שליחה"
+                        title="שליחה בפועל ללקוחות" data-which="send" {% if not is_scheduled %}data-single="1"{% endif %} data-url="{{ url_for('automations.set_switch', automation_id=a.id) }}" onclick="uSwitch(this)"><span class="switch-knob"></span></button>
+            </div>
+        </div>
+    </div>
+
+    {% if is_message and messages %}
+        {{ message_box(messages[0]) }}
+        {% if cfg.random and messages|length > 1 %}<p class="hint u-random-note">הודעה רנדומלית: כל לקוחה מקבלת אחד מתוך {{ messages|length }} נוסחים (ב"עריכה").</p>{% endif %}
+    {% elif a.steps and a.steps[0].action_type == 'add_to_whatsapp_group' %}
+    <div class="u-msg"><div class="u-msg-main"><div class="u-msg-text">האוטומציה הזו לא שולחת הודעה. היא מוסיפה כל מנויה חדשה (רכישת מנוי או כרטיסייה ב-Arbox, בלי מוצרים) לקבוצת הוואטסאפ של הסניף שלה, דרך החשבון המקושר. אם ההגדרות של הלקוחה חוסמות הוספה לקבוצות, נשלח לה קישור הצטרפות.
+<a href="{{ url_for('integrations.index') }}#branch-groups">בחירת הקבוצה לכל סניף - בעמוד האינטגרציות</a></div></div></div>
+    {% endif %}
+
+    <div class="u-sub-foot">
+        <button type="button" class="u-explain-btn" aria-expanded="false" onclick="uExplain(this)">{{ icon('info') }} הסבר על האוטומציה</button>
+        <div class="u-foot-actions">
+            <button type="button" class="u-bars" title="הרצות אחרונות" aria-label="הרצות אחרונות" onclick="uDialog('u-runs-{{ a.id }}')">
+                {% for _ in range(8 - (a.run_history|length)) %}<span class="u-bar"></span>{% endfor %}
+                {% for r in a.run_history %}
+                <span class="u-bar {{ 'fail' if r.failed and not r.success else ('mixed' if r.failed else ('ok' if r.success else 'preview')) }}"
+                      title="{{ r.date }}: {{ r.success }} נשלחו{% if r.failed %}, {{ r.failed }} נכשלו{% endif %}{% if r.preview %}, {{ r.preview }} בהורדה בלבד{% endif %}"></span>
+                {% endfor %}
+            </button>
+            <form method="post" action="{{ url_for('automations.duplicate_automation', automation_id=a.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="u-icon-btn" title="שכפול" aria-label="שכפול">{{ icon('copy') }}</button>
+            </form>
+            <button type="button" class="u-btn" onclick="uDialog('u-settings-{{ a.id }}')">{{ icon('settings') }} הגדרות</button>
+            {% if is_message %}<button type="button" class="u-btn u-btn-primary" onclick="uDialog('u-edit-{{ a.id }}')">{{ icon('edit') }} עריכה</button>{% endif %}
+        </div>
+    </div>
+    <p class="u-explain" hidden>{{ a.explanation }}
+        {% if a.last_run_at %}<span class="u-stats">הופעלה לאחרונה {{ a.last_run_at | format_lead_datetime }}</span>{% endif %}</p>
+</div>
+
+{# ---------- חלון "עריכה": הודעה קבועה / רנדומלית, מספר שולח, הנוסחים ---------- #}
+{% if is_message %}
+<dialog class="u-dialog" id="u-edit-{{ a.id }}">
+    <form method="post" action="{{ url_for('automations.save_messages_settings', automation_id=a.id) }}" class="u-dialog-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <header class="u-dialog-head"><h3>{{ a.name }}</h3>
+            <button type="button" class="u-x" aria-label="סגירה" onclick="this.closest('dialog').close()">✕</button></header>
+        <div class="u-dialog-body">
+            <div class="u-edit-top">
+                <div class="u-seg" role="radiogroup" aria-label="סוג שליחה">
+                    <label><input type="radio" name="random" value="0" {{ '' if cfg.random else 'checked' }}><span>{{ icon('message') }} שלח הודעה קבועה</span></label>
+                    <label><input type="radio" name="random" value="1" {{ 'checked' if cfg.random else '' }}><span>{{ icon('shuffle') }} שלח הודעה רנדומלית</span></label>
+                </div>
+                <label class="u-from">שלח ממספר
+                    <select name="phone_number_id">
+                        <option value="">ברירת מחדל</option>
+                        {% for pid, label in sender_numbers.items() %}
+                        <option value="{{ pid }}" {{ 'selected' if cfg.phone_number_id == pid else '' }}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </div>
+            <p class="hint">הודעה קבועה = נשלח רק מסר 1. הודעה רנדומלית = כל לקוחה מקבלת אחד מהנוסחים באקראי (נוסח בתבנית שעוד לא אושרה במטא לא נבחר).</p>
+            <div class="u-msg-list">
+                {% for m in messages %}<div class="u-msg-card">{{ message_box(m, True) }}</div>{% endfor %}
+                <div class="u-msg-card u-new-msg" hidden>
+                    <strong class="u-msg-title">מסר {{ messages|length + 1 }}</strong>
+                    {{ editor(messages|length, '', cfg.mode) }}
+                </div>
+            </div>
+            <button type="button" class="u-btn" onclick="uNewMessage(this)">{{ icon('plus') }} הוסף הודעה</button>
+            <p class="hint">{{ icon('info') }} שימו לב - מילת המפתח להסרה אוטומטית היא "הסר".</p>
+
+            <details class="u-advanced">
+                <summary>הגדרה מתקדמת: בחירת תבנית ופרמטרים, השהייה{% if a.message_history %}, היסטוריית נוסחים{% endif %}</summary>
+                <div class="u-advanced-body" data-step-form="{{ url_for('automations.edit_step', automation_id=a.id, step_id=a.steps[0].id) }}"></div>
+            </details>
+        </div>
+        <footer class="u-dialog-foot">
+            <button type="submit" class="u-btn u-btn-dark">שמור שינויים</button>
+            <button type="button" class="u-btn" onclick="this.closest('dialog').close()">בטל</button>
+        </footer>
+    </form>
+    {# טופס מתקדם (הקיים) - מחוץ לטופס של החלון כי טפסים לא יכולים להיות מקוננים; מוזז לתוך ה-details ב-JS #}
+    <form method="post" action="{{ url_for('automations.edit_step', automation_id=a.id, step_id=a.steps[0].id) }}" class="form-card u-step-form" hidden>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% set form = cfg %}
+        {% set param_templates_list = cfg.param_templates or [] %}
+        {% include "automations/_message_fields.html" %}
+        <div class="form-group">
+            <label>השהייה לפני שליחה (בדקות, 0 = מיידי)</label>
+            <input type="number" name="delay_minutes" min="0" value="{{ a.steps[0].delay_minutes }}">
+        </div>
+        <button type="submit" class="btn">שמירת הודעה</button>
+        {% if a.message_history %}
+        <details class="automations-message-history">
+            <summary>היסטוריית נוסחים שנשמרו ({{ a.message_history|length }})</summary>
+            <ul>
+                {% for h in a.message_history %}
+                <li><p class="hint">{{ h.saved_at | format_lead_datetime }}</p><p>{{ h.text_template[:150] }}{{ '...' if h.text_template|length > 150 else '' }}</p></li>
+                {% endfor %}
+            </ul>
+        </details>
+        {% endif %}
+    </form>
+</dialog>
+{% endif %}
+
+{# ---------- חלון "הגדרות אוטומציה" ---------- #}
+<dialog class="u-dialog" id="u-settings-{{ a.id }}">
+    <form method="post" action="{{ url_for('automations.save_settings', automation_id=a.id) }}" class="u-dialog-form" id="u-settings-form-{{ a.id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <header class="u-dialog-head"><div><h3>הגדרות אוטומציה</h3><small>{{ a.name }}</small></div>
+            <button type="button" class="u-x" aria-label="סגירה" onclick="this.closest('dialog').close()">✕</button></header>
+        <div class="u-dialog-body">
+            <div class="form-group">
+                <label>שם האוטומציה</label>
+                <input type="text" name="name" value="{{ a.name }}" required>
+            </div>
+
+            {% if is_scheduled %}
+            {% set form = a.trigger_config %}
+            {% set selected_weekdays = a.trigger_config.weekdays if a.trigger_config.weekdays is defined and a.trigger_config.weekdays else ([a.trigger_config.get('weekday', 0)] if a.trigger_config.get('schedule_type') == 'weekly' else []) %}
+            {% set selected_membership_types = a.trigger_config.get('membership_types', []) %}
+            {% set selected_locations = a.trigger_config.get('locations', []) %}
+            <div class="u-schedule-fields">{% include "automations/_schedule_fields.html" %}</div>
+            {% else %}
+            <p class="hint">נשלחת מיד כשהאירוע קורה ({{ a.when_text }}).</p>
+            {% endif %}
+
+            {% for key, title, desc in [
+                ('one_time', 'שליחה חד פעמית', 'מכבה את השליחה אוטומטית אחרי שההודעות נשלחו.'),
+                ('recent_chat_skip', 'בלאקליסט זמני', 'לא שולח ללקוחה שניהלתם איתה שיחה בימים האחרונים.'),
+                ('notify_on_failure', 'עדכון כשהודעות לא נשלחו', 'התראה (בפעמון/בטלפון) כשהודעות מהאוטומציה לא נשלחו.'),
+                ('notify_on_success', 'עדכון כשהודעות נשלחו', 'התראה (בפעמון/בטלפון) אחרי כל שליחה של האוטומציה, עם מספר ההודעות שנשלחו.'),
+            ] %}
+            {% set on = opts.get('recent_chat_skip_days') if key == 'recent_chat_skip' else opts.get(key) %}
+            <label class="u-option">
+                <span class="u-option-text"><strong>{{ title }}</strong><small>{{ desc }}</small>
+                    {% if key == 'recent_chat_skip' %}
+                    <span class="u-option-days">ימים: <input type="number" name="recent_chat_skip_days" min="1" max="90" value="{{ opts.get('recent_chat_skip_days') or 3 }}" onclick="event.stopPropagation()"></span>
+                    {% endif %}
+                </span>
+                <input type="checkbox" class="u-check-switch" name="{{ key }}" value="1" {{ 'checked' if on else '' }}>
+            </label>
+            {% endfor %}
+
+            <div class="u-settings-section">
+                <h4>בלאקליסט</h4>
+                <a class="u-btn" href="{{ url_for('automations.blacklist') }}">{{ icon('eye') }} צפייה ברשימת הלקוחות בבלאקליסט</a>
+            </div>
+        </div>
+        <footer class="u-dialog-foot">
+            <button type="submit" class="u-btn u-btn-dark">שמור שינויים</button>
+            <button type="button" class="u-btn" onclick="this.closest('dialog').close()">בטל</button>
+        </footer>
+    </form>
+    {% if is_scheduled and a.recipients is not none %}
+    <div class="u-dialog-extra">
+        <h4>נמענים (רשימה ידנית)</h4>
+        <form method="post" action="{{ url_for('automations.add_recipient', automation_id=a.id) }}" class="u-inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="text" name="phone" placeholder="טלפון" required aria-label="טלפון">
+            <input type="text" name="full_name" placeholder="שם (אופציונלי)" aria-label="שם">
+            <button type="submit" class="u-btn">הוספה</button>
+        </form>
+        <form method="post" action="{{ url_for('automations.import_recipients', automation_id=a.id) }}" enctype="multipart/form-data" class="u-inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="file" name="file" accept=".csv,.xlsx,.xls" required aria-label="קובץ נמענים">
+            <button type="submit" class="u-btn">ייבוא מקובץ</button>
+        </form>
+        <div class="auto-recipients-lazy" data-url="{{ url_for('automations.recipients_panel', automation_id=a.id) }}"></div>
+    </div>
+    {% endif %}
+</dialog>
+
+{# ---------- חלון "הרצות אחרונות" ---------- #}
+<dialog class="u-dialog" id="u-runs-{{ a.id }}">
+    <header class="u-dialog-head"><div><h3>הרצות אחרונות</h3><small>{{ a.name }}</small></div>
+        <button type="button" class="u-x" aria-label="סגירה" onclick="this.closest('dialog').close()">✕</button></header>
+    <div class="u-dialog-body">
+        {% if a.executions %}
+        <table class="mobile-cards">
+            <thead><tr><th>תאריך</th><th>טלפון</th><th>סטטוס</th><th>פרטים</th></tr></thead>
+            <tbody>
+                {% for e in a.executions %}
+                <tr>
+                    <td class="m-title">{{ e.created_at | format_lead_datetime }}</td>
+                    <td data-label="טלפון">{{ e.target_phone }}</td>
+                    <td data-label="סטטוס">{% if e.status == 'skipped' %}<span class="badge">דילוג</span>{% elif e.status == 'preview' %}<span class="badge">הורדה בלבד</span>{% else %}<span class="badge {{ 'badge-green' if e.status == 'success' else 'badge-red' }}">{{ 'הצלחה' if e.status == 'success' else 'כישלון' }}</span>{% endif %}</td>
+                    <td data-label="פרטים">{{ e.detail }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-state">עדיין אין הרצות.</p>
+        {% endif %}
+    </div>
+</dialog>
+
+<script>
+(function () {
+    // הטופס המתקדם עובר לתוך ה-details (טפסים מקוננים לא חוקיים ב-HTML)
+    var dlg = document.getElementById('u-edit-{{ a.id }}');
+    if (!dlg) return;
+    var holder = dlg.querySelector('.u-advanced-body');
+    var stepForm = dlg.querySelector('.u-step-form');
+    if (holder && stepForm) { stepForm.hidden = false; holder.appendChild(stepForm); }
+})();
+</script>

@@ -1,2 +1,0 @@
-ADMIN = "admin"
-USER = "user"
