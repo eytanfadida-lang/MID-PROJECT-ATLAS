@@ -363,6 +363,11 @@ class AutomationDB:
                 conn, f"חזרה ללקוחות 2023 - {_day}.12.26", f".winback_2023_{_day}dec_recipients.json",
                 "member_2023_winback", f"2026-12-{_day}T08:30",
             )
+        # 1.1.27: הגיעו לאימון ניסיון 20.12-1.1 ולא נרשמו (18, בלי מי שקיבלה את trial_no_show_winback ב-2.12)
+        self._seed_template_list_campaign(
+            conn, "אימון ניסיון - הגיעו ולא נרשמו - 1.1.27", ".winback_trial_came_1jan_recipients.json",
+            "trial_came_followup_v2", "2027-01-01T12:00",
+        )
         self._seed_trial_followup_automations(conn)
         self._seed_upgrade360_catalog(conn)
         self._apply_blacklist_additions(conn)
